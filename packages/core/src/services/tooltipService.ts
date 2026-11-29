@@ -1,7 +1,7 @@
 import type { GridCore } from "../core/gridCore";
 import type { Column } from "./column";
 import type { TooltipParams } from "../types/params";
-import { applyPortalTheme, bindListeners, el, positionAnchoredPortal } from "../lib/dom";
+import { mountPortal, unmountThemedPortal, bindListeners, el, positionAnchoredPortal } from "../lib/dom";
 import { formatCellValue } from "../render/cellContent";
 
 type TooltipContext = Pick<
@@ -47,7 +47,7 @@ export class TooltipService {
   }
 
   private removePanel(): void {
-    this.panel?.remove();
+    unmountThemedPortal(this.panel);
     this.panel = null;
   }
 
@@ -130,8 +130,7 @@ export class TooltipService {
       panel.appendChild(content);
     }
 
-    applyPortalTheme(panel, this.core.skeleton.root);
-    document.body.appendChild(panel);
+    mountPortal(panel, cell, this.core.skeleton.root);
     this.panel = panel;
     positionAnchoredPortal(panel, cell, 6);
   }

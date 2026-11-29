@@ -13,7 +13,7 @@ async function expectAnchored(panel: Locator, trigger: Locator): Promise<void> {
   expect(gap).toBeLessThan(8);
 }
 
-async function openGridDialog(page: Page, short = false): Promise<Locator> {
+async function openGridDialog(page: Page, short = false, bodyMenus = false): Promise<Locator> {
   await page.setViewportSize({ width: 920, height: short ? 400 : 600 });
   const url = "http://127.0.0.1:4173/__header-overlays";
   await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
@@ -24,12 +24,23 @@ async function openGridDialog(page: Page, short = false): Promise<Locator> {
     </style>
     <dialog><div id="grid" style="height:160px"></div></dialog>
     <script type="module">
-      import {createGrid} from '/@fs${core}/dist/index.js';
-      document.querySelector('dialog').showModal();
+      import {actionsColumn, createGrid} from '/@fs${core}/dist/index.js';
+      const dialog = document.querySelector('dialog');
+      dialog.showModal();
+      const markAction = (action) => () => { dialog.dataset.action = action; };
       window.testGrid = createGrid(document.getElementById('grid'), {
         rowData: [{ id: 'B' }, { id: 'A' }],
         columnDefs: [{ field: 'id', headerName: '炉号', width: 160, filter: 'text' },
-          ...Array.from({ length: ${short ? 12 : 0} }, (_, i) => ({ field: 'id', colId: 'extra-' + i, width: 130 }))],
+          ...Array.from({ length: ${short ? 12 : 0} }, (_, i) => ({ field: 'id', colId: 'extra-' + i, width: 130 })),
+          ...(${bodyMenus} ? ['menu', 'drawer'].map(overflow => ({
+            ...actionsColumn({ max: 0, overflow, width: 72, moreLabel: overflow, drawerTitle: '行操作',
+              actions: [{ label: '编辑炉号', onClick: markAction(overflow) }] }),
+            colId: overflow
+          })) : [])],
+        contextMenu: ${bodyMenus},
+        getContextMenuItems: () => [{ label: '查阅', action: markAction('context') }, { label: '打开', action: markAction('open') }],
+        tooltipComponent: ${bodyMenus} ? ({ value }) => '炉号 ' + value : undefined,
+        tooltipShowDelay: 0,
         columnMenu: true, pagination: false
       });
     </script>` }));
@@ -106,4 +117,62 @@ test("short modal column settings leave the button usable and follow horizontal 
   await body.evaluate((node) => { node.scrollLeft = 450; });
   await expect(menu).toHaveCount(0);
   await expect(dialog).toBeVisible();
+});
+
+test("open filter in a modal follows its grid theme and keeps the draft", async ({ page }) => {
+  const dialog = await openGridDialog(page);
+  await dialog.locator(".mach-filter-btn").click();
+  const panel = dialog.locator(".mach-filter-panel");
+  const input = panel.getByRole("textbox");
+  await input.fill("未提交的炉号");
+  const background = (node: Element) => getComputedStyle(node).getPropertyValue("--mach-body-bg").trim();
+  const before = await panel.evaluate(background);
+  await page.evaluate(() => Reflect.get(window, "testGrid").updateOptions({ theme: "dark" }));
+  await expect.poll(() => panel.evaluate(background)).not.toBe(before);
+  expect(await panel.evaluate(background)).toBe(await dialog.locator(".mach-root").evaluate(background));
+  await expect(input).toHaveValue("未提交的炉号");
+  await expect(input).toBeFocused();
+});
+
+test("row menus, drawers, context menus and tooltips stay inside their modal", async ({ page }) => {
+  const dialog = await openGridDialog(page, false, true);
+  const menuTrigger = dialog.getByRole("button", { name: "menu", exact: true }).first();
+  const drawerTrigger = dialog.getByRole("button", { name: "drawer", exact: true }).first();
+  const actionMenu = dialog.locator(".mach-action-menu");
+
+  await menuTrigger.click();
+  await expectAnchored(actionMenu, menuTrigger);
+  await expect(actionMenu.getByRole("menuitem", { name: "编辑炉号" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(actionMenu).toHaveCount(0);
+  await expect(menuTrigger).toBeFocused();
+  await menuTrigger.click();
+  await actionMenu.getByRole("menuitem", { name: "编辑炉号" }).click();
+  await expect(dialog).toHaveAttribute("data-action", "menu");
+
+  await drawerTrigger.click();
+  const drawer = dialog.getByRole("dialog", { name: "行操作" });
+  await expect(drawer.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(drawerTrigger).toBeFocused();
+  await drawerTrigger.click();
+  await drawer.getByRole("button", { name: "编辑炉号" }).click();
+  await expect(dialog).toHaveAttribute("data-action", "drawer");
+
+  const cell = dialog.getByRole("gridcell", { name: "B", exact: true });
+  await cell.hover();
+  await expect(dialog.getByRole("tooltip")).toHaveText("炉号 B");
+  await cell.click({ button: "right" });
+  const contextMenu = dialog.getByRole("menu");
+  await expect(contextMenu.getByRole("menuitem", { name: "查阅" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(contextMenu.getByRole("menuitem", { name: "打开" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(contextMenu).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await cell.click({ button: "right" });
+  await contextMenu.getByRole("menuitem", { name: "查阅" }).click();
+  await expect(dialog).toHaveAttribute("data-action", "context");
 });

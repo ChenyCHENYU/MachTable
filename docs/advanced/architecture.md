@@ -68,7 +68,7 @@ Service / model 计算
 按失效级别更新 DOM
 ```
 
-同一同步业务动作可以由 `api.batch()` 包裹；调度器会合并模型、布局和渲染请求。`updateOptions()` 先完整校验 patch，再一次性提交，非法字段不会部分污染实例。
+同一同步业务动作可以由 `api.batch()` 包裹，调度器会合并布局、渲染等视图更新请求。`updateOptions()` 在应用配置前过滤无效字段，组合约束由对应的数据或配置模块校验。
 
 ## API 门面
 
@@ -142,15 +142,9 @@ class 适用于：
 
 ## 配置事实源
 
-`GRID_OPTION_META` 同时驱动：
+选项元数据由 `GridOptions` 的字段清单约束，Core 用它做运行时值类别校验，Vue 用它声明组件 props。Vue 与 React 都按同一份键清单比较动态配置。
 
-- Core 初始值与运行时 patch 校验。
-- 更新失效级别。
-- Vue runtime props。
-- React 动态 prop 比较。
-- API/消费端门禁。
-
-新增 `GridOptions` 字段而没有登记元数据会在 TypeScript 或测试阶段失败。
+应用默认值、业务组合约束和视图失效由对应的配置或服务模块处理。新增字段时一起验证初始应用、运行时更新和适配器传递。
 
 ## 性能边界
 

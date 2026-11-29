@@ -1,4 +1,4 @@
-import { bindDismissListeners, bindListeners, mountPortal, positionAnchoredPortal } from "./dom";
+import { bindDismissListeners, bindListeners, mountPortal, positionAnchoredPortal, unmountThemedPortal } from "./dom";
 
 /** Only open surfaces follow scrolling, resizing and the host dialog's transition. */
 export function trackAnchoredPortal(panel: HTMLElement, anchor: HTMLElement, position: () => void, close: () => void): () => void {
@@ -46,7 +46,7 @@ export function openAnchoredDialog(
     stop?.();
     bindDismissListeners(false, pointer, keydown);
     anchor.setAttribute("aria-expanded", "false");
-    panel.remove();
+    unmountThemedPortal(panel);
     if (restoreFocus) (anchor.isConnected ? anchor : root).focus({ preventScroll: true });
   };
 }

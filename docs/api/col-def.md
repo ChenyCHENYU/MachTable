@@ -66,7 +66,7 @@
 | --- | --- | --- |
 | `editable` | `boolean \| (p) => boolean` | 可编辑开关；粘贴/填充/Delete 只写可编辑格 |
 | `cellEditor` | `"text" \| "number" \| "date" \| "select" \| 工厂函数 \| 注册名` | 编辑器。内置按值类型自动推断；date 编辑保留原值时间部分 |
-| `cellEditorParams` | `{ values: (string \| number)[] }` | select 编辑器选项 |
+| `cellEditorParams` | `{ values?, options? }` | select 编辑器选项。`values` 传原值，`options` 传 `{ label, value }` |
 | `validate` | `(newValue, p) => string \| true \| null \| undefined \| Promise<…>` | 校验：返回字符串时显示错误并拒绝该次写入；支持异步结果 |
 | `singleClickEdit` | `boolean` | 列级单击编辑 |
 

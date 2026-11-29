@@ -1,4 +1,4 @@
-import { bindDismissListeners, el, mountPortal, nextUid, positionAnchoredPortal } from "./dom";
+import { bindDismissListeners, el, mountPortal, nextUid, positionAnchoredPortal, unmountThemedPortal } from "./dom";
 import { trackAnchoredPortal } from "./anchoredDialog";
 
 export interface SelectControlOption {
@@ -162,7 +162,7 @@ export function createSelectControl(config: SelectControlOptions): SelectControl
     listbox.setAttribute("aria-hidden", "true");
     trigger.setAttribute("aria-expanded", "false");
     trigger.removeAttribute("aria-activedescendant");
-    listbox.remove();
+    unmountThemedPortal(listbox);
     deactivateSelect(close);
     if (restoreFocus && !destroyed) trigger.focus({ preventScroll: true });
     return true;

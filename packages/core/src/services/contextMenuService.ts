@@ -2,7 +2,7 @@ import type { GridCore } from "../core/gridCore";
 import type { Column } from "./column";
 import type { ContextMenuItem } from "../types/params";
 import type { RowNode } from "../types/row";
-import { applyPortalTheme, bindDismissListeners, el, clamp, textButton } from "../lib/dom";
+import { mountPortal, unmountThemedPortal, bindDismissListeners, el, handlePortalMenuKey, positionAnchoredPortal, textButton } from "../lib/dom";
 
 type ContextMenuContext = Pick<
   GridCore<any>,
@@ -23,6 +23,7 @@ type ContextMenuContext = Pick<
 /** @internal Consumers configure menu items without receiving this service. */
 export class ContextMenuService {
   private panel: HTMLElement | null = null;
+  private previousFocus: HTMLElement | null = null;
 
   constructor(private core: ContextMenuContext) {}
 
@@ -115,30 +116,27 @@ export class ContextMenuService {
     if (this.core.gridOptions.getContextMenuItems) {
       const items = this.readCustomItems(resolved.node, resolved.column);
       if (!items || !this.populateCustomPanel(panel, items, resolved.node, resolved.column)) return;
-      this.attach(panel, x, y);
-      return;
+    } else {
+      this.populateDefaultPanel(panel);
     }
-    this.populateDefaultPanel(panel);
-    this.attach(panel, x, y);
-  }
-
-  private attach(panel: HTMLElement, x: number, y: number): void {
-    applyPortalTheme(panel, this.core.skeleton.root);
-    document.body.appendChild(panel);
+    for (const button of panel.querySelectorAll("button")) button.setAttribute("role", "menuitem");
+    const root = this.core.skeleton.root;
+    const active = root.ownerDocument.activeElement;
+    this.previousFocus = active instanceof HTMLElement && root.contains(active) ? active : root;
+    mountPortal(panel, root, root);
     this.panel = panel;
-    const rect = panel.getBoundingClientRect();
-    const left = clamp(x, 8, Math.max(8, window.innerWidth - rect.width - 8));
-    const top = clamp(y, 8, Math.max(8, window.innerHeight - rect.height - 8));
-    panel.style.left = `${left}px`;
-    panel.style.top = `${top}px`;
+    positionAnchoredPortal(panel, { left: x, top: y, bottom: y }, 0);
+    panel.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     bindDismissListeners(true, this.docMouseDown, this.docKeyDown);
   }
 
-  close(): void {
+  close(restoreFocus = false): void {
     if (!this.panel) return;
-    this.panel.remove();
+    unmountThemedPortal(this.panel);
     this.panel = null;
     bindDismissListeners(false, this.docMouseDown, this.docKeyDown);
+    if (restoreFocus && this.previousFocus?.isConnected) this.previousFocus.focus({ preventScroll: true });
+    this.previousFocus = null;
   }
 
   destroy(): void {
@@ -150,6 +148,6 @@ export class ContextMenuService {
   };
 
   private docKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") this.close();
+    if (this.panel) handlePortalMenuKey(e, this.panel, (restoreFocus) => this.close(restoreFocus));
   };
 }

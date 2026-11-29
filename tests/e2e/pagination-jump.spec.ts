@@ -22,8 +22,11 @@ test("page jump remains accessible in a narrow server-paged grid", async ({ page
         columnDefs: [{ field: 'id', width: 360 }], rowKey: 'id', rowData: [{ id: 'ORDER-1' }],
         domLayout: 'autoHeight', maxBodyHeight: 180,
         pagination: { mode: 'server', page: 1, pageSize: 20, total: 200, showPageJump: true },
-        onPaginationChanged: ({api, page}) => {
-          fetch('${dataUrl}?page=' + page).then(response => response.json()).then(rows => api.rows.setData(rows));
+        onPaginationChanged: ({api, page, source}) => {
+          if (source === 'options') return;
+          fetch('${dataUrl}?page=' + page).then(response => response.json()).then(rows => {
+            api.updateOptions({ rowData: rows, pagination: { page, total: 199, showTotal: false } });
+          });
         }
       });
     </script>` }));
@@ -45,6 +48,7 @@ test("page jump remains accessible in a narrow server-paged grid", async ({ page
   await input.press("Enter");
   await expect(orderCell).toHaveText("ORDER-7");
   await expect(input).toHaveValue("7");
+  await expect(pagination.locator(".mach-pagination-total")).toBeHidden();
   await input.fill("bad");
   await input.press("Enter");
   await expect(input).toHaveValue("7");

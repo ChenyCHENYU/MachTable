@@ -37,11 +37,12 @@ createGrid(host, {
 | 过滤/排序 | 应用后页码自动收敛（超出时回到第 1 页） |
 | 序号列 | 跨页绝对编号（第 2 页首页显示 21） |
 | CSV 导出 / 打印 | 客户端完整数据集覆盖全部本地页；服务端分页或无限数据源只包含浏览器已加载的行 |
-| 事件 | `paginationChanged: { page, pageSize, pageCount, total }` |
+| 事件 | `paginationChanged: { page, pageSize, pageCount, total, source? }`，提交受控状态时 `source` 为 `"options"` |
 
 API：`api.pagination.setPage(n)` `api.pagination.setPageSize(n)` `api.pagination.getPage()` `api.pagination.getPageCount()` `api.pagination.getTotalRowCount()` `api.pagination.isEnabled()` `api.pagination.setEnabled(bool)`；运行时 `api.updateOptions({ pagination: false })`。
 
 服务端分页可配置 `pagination: { mode: "server", page, pageSize, total, showPageJump: true }`。
+在同一次 `api.updateOptions({ rowData, pagination })` 中提交新行和分页。运行时仅修改 `showTotal` 等展示项时，当前页与每页条数会保留。
 使用 Vue 或 React 的 [远程列表控制器](/recipes/remote-query) 时，在 `useMachTableQuery` 中传 `showPageJump: true`，继续绑定原有 `bindings` 即可。客户端和服务端共用分页条，只有目标页发生变化时才由跳页控件触发分页。
 
 ## 导出

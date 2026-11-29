@@ -107,6 +107,47 @@ describe("remote cache operation boundaries", () => {
     expect(api.rows.getCacheSnapshot().cachedBlockCount).toBeLessThanOrEqual(4);
   });
 
+  it.each(["obsolete", "explicit", "focus"] as const)("advances to the latest window while handling %s inflight demand", async (owner) => {
+    const requests = new Map<number, { signal?: AbortSignal; complete(): void }>();
+    const { core, api } = grid({
+      datasourceMaxConcurrentRequests: 1,
+      datasource: {
+        getRows({ startRow, endRow, signal, onSuccess }) {
+          const complete = () => onSuccess(Array.from({ length: endRow - startRow }, (_, offset) => ({
+            id: String(startRow + offset), amount: startRow + offset
+          })), 100);
+          if (startRow === 0) complete();
+          else requests.set(startRow, { signal, complete });
+        }
+      }
+    });
+    await tick();
+    const window = vi.spyOn(core.bodyRenderer, "getRenderedRowRange");
+    const jump = (first: number) => {
+      window.mockReturnValue({ first, lastExcl: first + 1 });
+      core.rowModel.checkInfiniteScroll(first);
+    };
+    jump(20);
+    await tick();
+    const old = requests.get(20)!;
+    const explicit = owner === "explicit" ? api.rows.ensureLoaded(20, 30) : undefined;
+    if (owner === "focus") core.bodyRenderer.focusedCell = { rowIndex: 20, colId: "amount" };
+
+    for (let row = 30; row <= 90; row += 10) jump(row);
+    jump(90);
+    expect(api.rows.getCacheSnapshot().queuedRequestCount).toBe(1);
+    expect(old.signal?.aborted).toBe(owner === "obsolete");
+    if (!old.signal?.aborted) old.complete();
+    await explicit;
+    await tick();
+
+    expect([...requests.keys()]).toEqual([20, 90]);
+    requests.get(90)!.complete();
+    await tick();
+    expect(api.rows.getAt(90)?.data?.amount).toBe(90);
+    expect(api.rows.getCacheSnapshot().loadingBlockCount).toBe(0);
+  });
+
   it("hands off a focused row editor before an explicit scroll returns and restores its draft", async () => {
     const { core, api, host } = grid({ rowHeight: 32, rowBuffer: 1, blockSize: 4 });
     const viewport = core.skeleton.bodyViewports.center;

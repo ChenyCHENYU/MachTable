@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGrid, createLocalGridStateStore, validateGridOptions } from "../index";
 import type { ColDef, ColumnState, GridPersistenceOptions, GridState, GridStateStore } from "../index";
+import { ColumnSizing } from "../services/columnSizing";
 
 interface Row {
   id: string;
@@ -66,6 +67,71 @@ describe("opt-in column resizing", () => {
     { field: "name", width: 120, minWidth: 100, maxWidth: 240 },
     { field: "amount", flex: 1 }
   ];
+
+  it("updates the footer geometry while dragging and computes its values once after release", () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const summary = vi.fn(({ column }: { column: { currentWidth: number } }) => String(column.currentWidth));
+    const api = createGrid(host, {
+      columnDefs: [defs[0]], rowData: rows, pagination: false, columnLayout: "normal",
+      enableColumnResize: true, showSummary: true, summaryMethod: summary
+    });
+    const footer = host.querySelector<HTMLElement>(".mach-footer-cell")!;
+    summary.mockClear();
+    resizeHandle(host).dispatchEvent(pointer("pointerdown", 120));
+    window.dispatchEvent(pointer("pointermove", 180));
+    vi.advanceTimersByTime(32);
+    expect(footer.style.width).toBe("180px");
+    expect(footer.textContent).toBe("120");
+    expect(summary).not.toHaveBeenCalled();
+    window.dispatchEvent(pointer("pointerup", 180));
+    expect(footer.textContent).toBe("180");
+    expect(summary).toHaveBeenCalledTimes(1);
+    api.destroy();
+  });
+
+  it("paints one footer update when new data also widens an automatic column", () => {
+    const host = createHost();
+    const summary = vi.fn(({ values }: { values: unknown[] }) => values.join(","));
+    const api = createGrid(host, {
+      columnDefs: [{ field: "name" }], rowData: rows, rowKey: "id", pagination: false,
+      columnLayout: "normal", showSummary: true, summaryMethod: summary
+    });
+    const before = api.columns.getState()[0].width!;
+    const name = "A material with a considerably longer name than Alpha";
+    summary.mockClear();
+    api.rows.setData([{ ...rows[0], name }]);
+    expect(api.columns.getState()[0].width).toBeGreaterThan(before);
+    expect(host.querySelector(".mach-footer-cell")?.textContent).toBe(name);
+    expect(summary).toHaveBeenCalledTimes(1);
+    api.destroy();
+  });
+
+  it("recomputes the header floor for column tools without reading body content for sizing", () => {
+    const host = createHost();
+    const api = createGrid(host, {
+      columnDefs: [{ field: "name", headerName: "A full column title", width: 1 }],
+      rowData: rows, columnLayout: "normal", enableColumnResize: true
+    });
+    const measure = vi.spyOn(ColumnSizing.prototype, "measureColumnWidth");
+    const width = () => api.columns.getState().find((state) => state.colId === "name")?.width ?? 0;
+    const original = width();
+    api.updateOptions({ columnMenu: true });
+    expect(width()).toBe(original + 22);
+    expect(host.querySelector(".mach-menu-btn")).toBeTruthy();
+    api.columns.setWidth("name", 1);
+    expect(width()).toBe(original + 22);
+    api.updateOptions({ columnMenu: false });
+    api.columns.setWidth("name", 1);
+    expect(width()).toBe(original);
+    api.columns.setVisible("name", false);
+    api.updateOptions({ columnMenu: true });
+    api.columns.setVisible("name", true);
+    api.columns.setWidth("name", 1);
+    expect(width()).toBe(original + 22);
+    expect(measure).not.toHaveBeenCalled();
+    api.destroy();
+  });
 
   it("is disabled by default and respects the per-column switch", () => {
     expect(validateGridOptions({ enableColumnResize: "yes" } as any)).toEqual([

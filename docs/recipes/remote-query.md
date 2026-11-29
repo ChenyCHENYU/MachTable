@@ -37,7 +37,7 @@ const columns: ColDef<Order>[] = [
 
 默认就是 `list`，无需声明场景、外部分页器、手动 `loading` 或请求序号。`bindings` 连接服务端分页、排序、过滤、加载和错误状态，表格继续使用内置 Overlay；标准页面不需要重复写 `#empty` 插槽。查询失败后可调用 `table.retry()`；内置错误文案不代表自动提供了重试按钮。
 
-需要防抖时添加 `debounceMs`，自定义每页条数使用 `pageSize` 和 `pageSizeOptions`。页数较多时可用 `showPageJump: true` 启用跳页输入框。品牌化空态或就地重试按钮按需配置。
+需要防抖时添加 `debounceMs`。用 `initialPage` 指定首次请求页，用 `pageSize` 和 `pageSizeOptions` 配置每页条数。`showTotal`、`showPageSizeSelector`、`showPageJump` 控制分页条显示。品牌化空态或就地重试按钮按需配置。
 
 ```ts
 useMachTableQuery({
@@ -72,7 +72,7 @@ await table.reload({ resetPage: true });
 
 ## 请求协议
 
-每次请求都会收到当次分页、排序和过滤状态的独立快照，以及当前业务查询值：
+每次请求都会收到当次分页、排序和过滤状态的独立快照。普通对象、数组和日期类型的业务查询值会在请求发出前复制，末页补查复用同一份查询条件。请求层可自行转换自定义类实例等非普通值。
 
 ```ts
 interface MachTablePageRequest<TQuery> {
@@ -93,7 +93,11 @@ interface MachTablePageRequest<TQuery> {
 { rows: TData[]; total: number }
 ```
 
-响应也可以携带业务元数据，例如列定义或报表版本。Vue 和 React 的 `onSuccess` 从 `request` 推断完整响应类型，并接收当次通过校验的响应。已有的两个类型参数用法仍可使用。需要显式标注扩展响应时，传入第三个类型参数 `useMachTableQuery<Row, Query, Page>()`。 [带分页的动态报表](/recipes/schema-driven#带分页、取消和重试的动态报表)
+`total` 是整个查询的总行数，使用非负安全整数。当前页的行数不得超过 `pageSize`，末页不得超过剩余行数，总数为零时返回空数组。矛盾响应进入错误状态并可重试。默认保留最近一次通过校验的数据与选中快照。
+
+响应也可以携带业务元数据，例如列定义或报表版本。Vue 和 React 的 `onSuccess` 从 `request` 推断完整响应类型，并接收当次通过校验的响应。已有的两个类型参数用法仍可使用。需要显式标注扩展响应时，传入第三个类型参数 `useMachTableQuery<Row, Query, Page>()`。Vue 的 `useMachTableController` 同样保留响应类型和调用方的事件回调。 [带分页的动态报表](/recipes/schema-driven#带分页、取消和重试的动态报表)
+
+需要与行一起生效的列元数据，应在 `request` 返回前完成校验。`onSuccess` 在页结果生效后通知应用，回调异常会记录诊断，查询结果和错误状态仍以该次请求为准。
 
 例如项目的 `getOrdersApi` 实际返回 `{ records, total }`，则在接口层完成映射。下面只示意这个已声明的响应结构；如果 HTTP 客户端还包了一层 `data`，应在项目现有请求层按真实协议解包。
 
@@ -175,7 +179,7 @@ await orderApi.batchAction({ query, selection: table.selectionState.value });
 
 ## Core 的受控服务端分页
 
-不使用 Vue composable 时也可直接控制：
+直接使用 Core 时，也可控制分页状态：
 
 ```ts
 pagination: {
@@ -186,4 +190,4 @@ pagination: {
 }
 ```
 
-服务端模式不会再次切割 `rowData`，分页条使用 `total` 计算页数，并通过 `paginationChanged` 请求下一页。
+服务端模式直接显示已加载的 `rowData`，内置分页条使用 `total` 计算页数。监听 `paginationChanged` 发起请求，响应后用一次 `api.updateOptions({ rowData, pagination })` 提交。同一监听器中跳过 `source === "options"` 的事件即可避免重复请求。

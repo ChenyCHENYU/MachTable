@@ -1,13 +1,24 @@
+import type { ColDef } from "../types/colDef";
 import type { GridDataProcessor, GridOptions } from "../types/options";
 import { builtinTablePreset } from "./builtinPresets";
+import { hasOwnOption } from "./optionValues";
+
+function mergeDefined<T extends object>(base?: T, next?: Partial<T>): T {
+  const merged = { ...base, ...next } as T;
+  for (const key in merged) {
+    if (merged[key] !== undefined) continue;
+    if (base && hasOwnOption(base, key)) merged[key] = base[key];
+  }
+  return merged;
+}
 
 function mergeSwitchableObject<T extends object>(
   base: boolean | T | undefined,
   next: boolean | T | undefined
 ): boolean | T | undefined {
   if (next === undefined) return base;
-  if (typeof next !== "object" || next === null || typeof base !== "object" || base === null) return next;
-  return { ...base, ...next };
+  if (!next || typeof next !== "object") return next;
+  return mergeDefined(typeof base === "object" ? base : undefined, next);
 }
 
 function composeHandlers(base: unknown, next: unknown): unknown {
@@ -32,22 +43,19 @@ function composeHandlers(base: unknown, next: unknown): unknown {
 function mergeComponents<TData>(base: GridOptions<TData>, next: Partial<GridOptions<TData>>): GridOptions<TData>["components"] {
   if (!base.components && !next.components) return undefined;
   return {
-    cellRenderers: { ...base.components?.cellRenderers, ...next.components?.cellRenderers },
-    cellEditors: { ...base.components?.cellEditors, ...next.components?.cellEditors }
+    cellRenderers: mergeDefined(base.components?.cellRenderers, next.components?.cellRenderers),
+    cellEditors: mergeDefined(base.components?.cellEditors, next.components?.cellEditors)
   };
 }
 
 function mergeColumnTypes<TData>(base: GridOptions<TData>, next: Partial<GridOptions<TData>>): GridOptions<TData>["columnTypes"] {
   if (!base.columnTypes && !next.columnTypes) return undefined;
-  const columnTypes: Record<string, Record<string, unknown>> = {};
+  const columnTypes: Record<string, Partial<ColDef<TData>>> = Object.create(null);
   const names = new Set([...Object.keys(base.columnTypes ?? {}), ...Object.keys(next.columnTypes ?? {})]);
   for (const name of names) {
-    columnTypes[name] = {
-      ...(base.columnTypes?.[name] as Record<string, unknown> | undefined),
-      ...(next.columnTypes?.[name] as Record<string, unknown> | undefined)
-    };
+    columnTypes[name] = mergeDefined(base.columnTypes?.[name], next.columnTypes?.[name]);
   }
-  return columnTypes as GridOptions<TData>["columnTypes"];
+  return columnTypes;
 }
 
 function composeOptionHandlers<TData>(
@@ -55,7 +63,7 @@ function composeOptionHandlers<TData>(
   base: GridOptions<TData>,
   next: Partial<GridOptions<TData>>
 ): void {
-  for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
+  for (const key of Object.keys(next)) {
     if (!/^on[A-Z]/.test(key)) continue;
     const previousHandler = (base as Record<string, unknown>)[key];
     const nextHandler = (next as Record<string, unknown>)[key];
@@ -65,23 +73,20 @@ function composeOptionHandlers<TData>(
 }
 
 function mergeOptions<TData>(base: GridOptions<TData>, next: Partial<GridOptions<TData>>): GridOptions<TData> {
-  const merged: GridOptions<TData> = {
-    ...base,
-    ...next,
-    features: next.features ?? base.features
-  };
+  const merged = mergeDefined(base, next);
+  if (next.features == null) merged.features = base.features;
   if (base.defaultColDef || next.defaultColDef) {
-    merged.defaultColDef = { ...base.defaultColDef, ...next.defaultColDef };
+    merged.defaultColDef = mergeDefined(base.defaultColDef, next.defaultColDef);
   }
   if (base.locale || next.locale) {
-    merged.locale = { ...base.locale, ...next.locale };
+    merged.locale = mergeDefined(base.locale, next.locale);
   }
   const components = mergeComponents(base, next);
   if (components) merged.components = components;
   const columnTypes = mergeColumnTypes(base, next);
   if (columnTypes) merged.columnTypes = columnTypes;
   if (base.aggFuncs || next.aggFuncs) {
-    merged.aggFuncs = { ...base.aggFuncs, ...next.aggFuncs };
+    merged.aggFuncs = mergeDefined(base.aggFuncs, next.aggFuncs);
   }
   merged.pagination = mergeSwitchableObject(base.pagination, next.pagination);
   merged.statusBar = mergeSwitchableObject(base.statusBar, next.statusBar);

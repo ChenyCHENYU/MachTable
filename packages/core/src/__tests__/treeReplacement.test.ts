@@ -174,12 +174,36 @@ describe("tree replacement preparation", () => {
 
   it("allows shared non-cyclic lazy children without a stable row key", async () => {
     const shared: TreeRow = { value: 7 };
-    const { api } = mount({ rowKey: undefined, loadTreeChildren: async () => [shared, shared] });
+    const { api } = mount({
+      rowKey: undefined, rowData: [{ value: 1 }, { value: 2 }], loadTreeChildren: async () => [shared, shared]
+    });
     const parent = api.rows.getAt(0)!;
+    api.selection.setById(parent.id);
+    api.selection.setById(api.rows.getAt(1)!.id, true, false);
     await api.hierarchy.loadTreeChildren(parent.id);
-    const values: (number | undefined)[] = [];
-    api.rows.forEach(node => values.push(node.data?.value));
-    expect(values).toEqual([1, 7, 7]);
+    expect(api.selection.getRows().map(row => row.value)).toEqual([1, 7, 7, 2]);
+  });
+
+  it.each(["remove", "replace", "destroy"] as const)("aborts loading when a pending parent is removed by %s", async (action) => {
+    let settle!: (children: TreeRow[]) => void;
+    let signal: AbortSignal | undefined;
+    const loaded = vi.fn();
+    const { api } = mount({
+      onTreeChildrenLoaded: loaded,
+      loadTreeChildren: (params) => new Promise(resolve => { signal = params.signal; settle = resolve; })
+    });
+    api.selection.setById("old");
+    const request = api.hierarchy.loadTreeChildren("old");
+    await Promise.resolve();
+    if (action === "remove") api.rows.transact({ remove: [{ id: "old", value: 1 }] });
+    else if (action === "replace") api.rows.setData([{ id: "new", value: 2 }]);
+    else api.destroy();
+
+    expect(signal?.aborted).toBe(true);
+    settle([{ id: "stale", value: 7 }]);
+    await expect(request).resolves.toEqual([]);
+    expect(api.rows.getById("stale")).toBeUndefined();
+    expect(loaded).not.toHaveBeenCalled();
   });
 
   it("retains the last accepted data snapshot for a reload after rejecting a candidate", async () => {

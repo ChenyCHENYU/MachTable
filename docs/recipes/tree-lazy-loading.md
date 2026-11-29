@@ -47,4 +47,5 @@ onTreeChildrenLoadFailed: ({ rowId, error }) => telemetry.capture(error, { rowId
 - 同一节点的并发加载共享 Promise，避免双击造成重复请求。
 - 强制重试在新数据成功后才替换旧子树；失败不会写入半棵树。
 - 子树替换后重新建立索引和选择状态，展开、筛选、虚拟滚动继续使用稳定 ID。
+- 多选开启 `autoCheckedChildren` 时，已勾选的未加载父节点在子项首次加载成功后会勾选可选子项，随后按新的选中集合发出 `selectionChanged`。等待期间取消勾选会取消级联，强制刷新已加载子树则按稳定 ID 保留原有选择。
 - 服务端仍必须校验数据权限；前端的 `isTreeRowExpandable` 只负责交互，不是安全边界。

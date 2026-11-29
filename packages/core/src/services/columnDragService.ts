@@ -1,6 +1,6 @@
 import type { GridCore } from "../core/gridCore";
 import type { Column } from "./column";
-import { applyPortalTheme, bindListeners, clamp, el } from "../lib/dom";
+import { mountThemedPortal, unmountThemedPortal, bindListeners, clamp, el } from "../lib/dom";
 
 const DRAG_THRESHOLD = 6;
 type ColumnDragContext = Pick<
@@ -77,8 +77,7 @@ export class ColumnDragService {
     const ghost = el("div", "mach-column-drag-ghost");
     ghost.textContent = pending.column.colDef.headerName ?? pending.column.colDef.field ?? pending.column.id;
     ghost.ariaHidden = "true";
-    applyPortalTheme(ghost, this.core.skeleton.root);
-    document.body.appendChild(ghost);
+    mountThemedPortal(ghost, this.core.skeleton.root);
     cellEl.parentElement.appendChild(indicator);
     cellEl.classList.add("mach-header-cell--dragging");
     this.core.skeleton.root.classList.add("mach-root--dragging");
@@ -162,7 +161,7 @@ export class ColumnDragService {
     if (!dragging) return null;
     this.dragging = null;
     dragging.cellEl.classList.remove("mach-header-cell--dragging");
-    dragging.ghost.remove();
+    unmountThemedPortal(dragging.ghost);
     dragging.indicator.remove();
     this.core.skeleton.root.classList.remove("mach-root--dragging");
     return dragging;

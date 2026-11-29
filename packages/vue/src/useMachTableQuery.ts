@@ -2,6 +2,7 @@ import {
   computed,
   nextTick,
   onScopeDispose,
+  reactive,
   ref,
   shallowRef,
   watch,
@@ -21,9 +22,9 @@ import {
   type SortChangedEvent,
   type SortModel
 } from "@agile-team/mach-table";
-import { abortable, finiteAtLeast, rowIdFromKey } from "@agile-team/mach-table/adapter";
+import { fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, remotePageSizes, rowIdFromKey, snapshotQueryValue } from "@agile-team/mach-table/adapter";
 import { resolveSource } from "./source";
-import { useMachTableQuerySelection, type MachTableRemoteSelectionState } from "./useMachTableQuerySelection";
+import { remoteQueryField, useMachTableQuerySelection, type MachTableRemoteSelectionState, type RemoteQuerySnapshot } from "./useMachTableQuerySelection";
 
 export type { MachTableRemoteSelectionState } from "./useMachTableQuerySelection";
 
@@ -62,6 +63,8 @@ export interface UseMachTableQueryOptions<
   initialPage?: number;
   pageSize?: number;
   pageSizeOptions?: readonly number[];
+  showTotal?: boolean;
+  showPageSizeSelector?: boolean;
   showPageJump?: boolean;
   immediate?: boolean;
   /** auto reloads when query/grid criteria change; manual waits for reload/reset. */
@@ -77,7 +80,7 @@ export interface UseMachTableQueryOptions<
   /** Renders inside the first-class error overlay for the latest failed request. */
   errorOverlay?(context: { error: unknown; retry(): Promise<void> }): OverlayContent;
   emptyOverlay?: OverlayTemplate;
-  /** Receives the accepted response, including metadata returned by request. */
+  /** Observes the accepted response, including metadata returned by request. Validate required metadata in request. */
   onSuccess?(result: NoInfer<TResult>): void;
   onError?(error: unknown): void;
 }
@@ -107,18 +110,6 @@ export interface UseMachTableQueryReturn<TData> {
   applySelectionState(state: MachTableRemoteSelectionState): void;
 }
 
-function isAbortError(error: unknown): boolean {
-  return error != null && typeof error === "object" && (error as { name?: unknown }).name === "AbortError";
-}
-
-/** Validate the transport envelope before deriving its last available page. */
-function lastResultPage<T>(result: MachTablePageResult<T>, pageSize: number): number {
-  if (!Array.isArray(result?.rows) || !Number.isFinite(result.total) || result.total < 0) {
-    throw new TypeError("[MachTable] Expected rows[] and a finite total >= 0.");
-  }
-  return Math.ceil(Math.floor(result.total) / pageSize) || 1;
-}
-
 /**
  * B-side remote-list controller: paging, sorting, filtering, cancellation,
  * stale-response protection and cross-page selection in one typed binding.
@@ -130,19 +121,22 @@ export function useMachTableQuery<
 >(
   options: UseMachTableQueryOptions<TData, TQuery, TResult>
 ): UseMachTableQueryReturn<TData> {
-  const rows = shallowRef<TData[]>([]);
+  const view = shallowRef<RemoteQuerySnapshot<TData>>({
+    page: finiteAtLeast(options.initialPage, 1, 1, true), rows: [], total: 0,
+    selectedKeys: reactive([]), selectedRows: [], selectionState: { mode: "explicit", selectedKeys: [] }
+  });
+  const page = remoteQueryField(view, "page");
+  const rows = remoteQueryField(view, "rows");
+  const total = remoteQueryField(view, "total");
   const loading = ref(false);
   const error = shallowRef<unknown | null>(null);
-  const page = ref(finiteAtLeast(options.initialPage, 1, 1, true));
   const pageSize = ref(finiteAtLeast(options.pageSize, 20, 1, true));
-  const total = ref(0);
   const sortModel = shallowRef<SortModel>([]);
   const filterModel = shallowRef<FilterModel>({});
   const advancedFilterModel = shallowRef<AdvancedFilterModel | null>(null);
   const quickFilterText = options.quickFilterText ?? ref<string | null>(null);
   const automatic = options.mode !== "manual";
-  const pageSizes = [...new Set([...(options.pageSizeOptions ?? [10, 20, 50, 100]), pageSize.value]
-    .map((value) => finiteAtLeast(value, 0, 1, true)).filter(Boolean))].sort((a, b) => a - b);
+  const pageSizes = remotePageSizes(options.pageSizeOptions, pageSize.value);
 
   let api: GridApi<TData> | null = null;
   let controller: AbortController | null = null;
@@ -161,7 +155,7 @@ export function useMachTableQuery<
     return id;
   };
 
-  const selection = useMachTableQuerySelection(rows, rowId, options.selectionScope === "page", () => api);
+  const selection = useMachTableQuerySelection(view, rowId, options.selectionScope === "page", () => api);
 
   const abort = (): void => {
     generation++;
@@ -170,21 +164,6 @@ export function useMachTableQuery<
     clearTimeout(debounceTimer);
     debounceTimer = undefined;
     loading.value = false;
-  };
-
-  const applyPageResult = (
-    result: TResult,
-    acceptedPage: number
-  ): Promise<void> => {
-    const nextRows = [...result.rows];
-    const pageRows = new Map(nextRows.map((row) => [rowId(row), row] as const));
-    if (pageRows.size !== nextRows.length) throw new Error("[MachTable] Duplicate remote row keys.");
-    page.value = acceptedPage;
-    rows.value = nextRows;
-    total.value = Math.floor(result.total);
-    selection.acceptPage(pageRows);
-    options.onSuccess?.(result);
-    return nextTick(selection.syncVisibleSelection);
   };
 
   const load = async (): Promise<void> => {
@@ -198,34 +177,26 @@ export function useMachTableQuery<
     if (options.keepPreviousData === false) rows.value = [];
 
     try {
-      let params: MachTablePageRequest<TQuery> = {
+      const params: MachTablePageRequest<TQuery> = {
         page: page.value,
         pageSize: pageSize.value,
-        query: resolveSource<TQuery>(options.query),
+        query: snapshotQueryValue(resolveSource<TQuery>(options.query)),
         sortModel: sortModel.value.map((item) => ({ ...item })),
-        filterModel: { ...filterModel.value },
+        filterModel: snapshotQueryValue(filterModel.value),
         advancedFilterModel: normalizeAdvancedFilterModel(advancedFilterModel.value),
         quickFilterText: quickFilterText.value,
         signal: activeController.signal
       };
-      // A deletion can invalidate the current page. Recover once under the same
-      // request identity; never publish an intermediate empty page or loop.
-      for (let attempt = 0; ; attempt++) {
-        const result = await abortable(options.request(params), activeController.signal);
-        // Check after each await, before validation, recovery or publication.
+      await fetchRemotePage<TData, MachTablePageRequest<TQuery>, TResult>((request) => options.request(request), params, rowId, (staged) => {
         if (requestGeneration !== generation) return;
-        const lastPage = lastResultPage(result, params.pageSize);
-        if (params.page <= lastPage || result.total < 1) {
-          await applyPageResult(result, Math.min(params.page, lastPage));
-          break;
-        }
-        if (attempt) throw new RangeError("[MachTable] Page changed during recovery; retry.");
-        params = { ...params, page: lastPage };
-      }
+        selection.acceptPage(staged);
+        notifyRemoteQuery(options, "onSuccess", staged.result);
+        return nextTick(selection.syncVisibleSelection);
+      });
     } catch (requestError) {
-      if (requestGeneration === generation && !isAbortError(requestError)) {
+      if (requestGeneration === generation && !isRemoteQueryAbort(requestError)) {
         error.value = requestError ?? new Error();
-        options.onError?.(error.value);
+        notifyRemoteQuery(options, "onError", error.value);
       }
     } finally {
       if (requestGeneration === generation) {
@@ -250,7 +221,7 @@ export function useMachTableQuery<
     void nextTick(selection.syncVisibleSelection);
   };
   const onPaginationChanged = (event: PaginationChangedEvent<TData>): void => {
-    if (suppressGridEvents) return;
+    if (suppressGridEvents || event.source === "options") return;
     if (event.page === page.value && event.pageSize === pageSize.value) return;
     page.value = event.page;
     pageSize.value = event.pageSize;
@@ -295,8 +266,8 @@ export function useMachTableQuery<
       pageSize: pageSize.value,
       pageSizeOptions: pageSizes,
       total: total.value,
-      showTotal: true,
-      showPageSizeSelector: true,
+      showTotal: options.showTotal ?? true,
+      showPageSizeSelector: options.showPageSizeSelector ?? true,
       showPageJump: options.showPageJump
     },
     onGridReady,
@@ -354,8 +325,9 @@ export function useMachTableQuery<
   watch(
     () => resolveSource<TQuery>(options.query),
     onCriteriaChanged,
-    { deep: true, immediate: automatic && options.immediate !== false }
+    { deep: true }
   );
+  if (automatic && options.immediate !== false) void load();
 
   return {
     ...selection.state,

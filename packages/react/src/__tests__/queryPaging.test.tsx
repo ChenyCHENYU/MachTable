@@ -37,6 +37,38 @@ async function setup(options: Partial<UseMachTableQueryOptions<Row, { status: st
 }
 
 describe("React remote page recovery", () => {
+  it("keeps accepted state when the observer fails and detaches request input", async () => {
+    const failure = new Error("notification failure");
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    const input = { status: "before" };
+    const onError = vi.fn();
+    const fixture = await setup({
+      query: input, initialPage: 1, onError, onSuccess: async () => { throw failure; },
+      showTotal: false, showPageSizeSelector: false, showPageJump: true
+    });
+    const pendingPage = deferred();
+    fixture.request.mockReturnValue(pendingPage.promise);
+    await act(async () => fixture.remote.applySelectionState({ mode: "explicit", selectedKeys: ["first"] }));
+    await act(async () => {
+      const pending = fixture.remote.reload();
+      input.status = "after";
+      expect(fixture.request.mock.lastCall?.[0].query.status).toBe("before");
+      pendingPage.resolve({ rows: [{ id: "first" }], total: 10 });
+      await pending;
+    });
+
+    expect(fixture.remote.error).toBeNull();
+    expect(fixture.remote.rows).toEqual([{ id: "first" }]);
+    expect(fixture.remote.selectedRows).toEqual(fixture.remote.rows);
+    expect(fixture.remote.bindings.pagination).toMatchObject({ total: 10, showTotal: false, showPageSizeSelector: false, showPageJump: true });
+    await act(async () => fixture.remote.bindings.onPaginationChanged?.({ page: 2, pageSize: 2, source: "options" } as PaginationChangedEvent<Row>));
+    expect(fixture.remote.page).toBe(1);
+    expect(fixture.request).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+    expect(reported).toHaveBeenCalledWith(expect.stringContaining("onSuccess"), failure);
+    reported.mockRestore();
+  });
+
   it("infers the complete accepted response and preserves explicit row and query types", async () => {
     type Criteria = { plant: string };
     type ReportPage = MachTablePageResult<Row> & { columns: readonly string[]; variant: "detail" };
@@ -179,6 +211,7 @@ describe("React remote page recovery", () => {
 
   it.each([
     { rows: [{ id: "duplicate" }, { id: "duplicate" }], total: 4 },
+    { rows: [{ id: "impossible" }], total: 0 },
     { rows: [], total: -1 }
   ])("keeps the accepted state when recovery returns invalid rows or totals", async (invalid) => {
     const fixture = await setup({ selectionScope: "page" });

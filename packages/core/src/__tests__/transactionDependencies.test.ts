@@ -121,7 +121,7 @@ describe("plain-field transaction projection dependencies", () => {
     expect(core.skeleton.rowContainers.center.style.height).toBe("190px");
     expect(core.bodyRenderer.getCellElement(2, "amount")!.parentElement!.style.transform).toBe("translateY(140px)");
 
-    const refreshRows = vi.spyOn(core.bodyRenderer, "onDataChanged");
+    const refreshRows = vi.spyOn(core.bodyRenderer, "prepareDataChange");
     core.api.rows.transact({ update: [{ ...data[0], id: "missing" }] });
     expect(refreshRows).not.toHaveBeenCalled();
   });

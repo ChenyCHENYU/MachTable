@@ -80,6 +80,15 @@ export class RemoteBlockCache<TData> {
     return this.blocks.has(blockIndex);
   }
 
+  get hasPending(): boolean {
+    return this.inflight.size > 0;
+  }
+
+  promote(blockIndex: number, priority: number): void {
+    const entry = this.inflight.get(blockIndex);
+    if (entry) entry.priority = Math.max(entry.priority, priority);
+  }
+
   /** Invalidate one route block without discarding unrelated sibling stores. */
   invalidate(blockIndex: number): void {
     const pending = this.inflight.get(blockIndex);

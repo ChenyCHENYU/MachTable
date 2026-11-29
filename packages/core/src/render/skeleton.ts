@@ -1,7 +1,7 @@
 import type { GridCore } from "../core/gridCore";
 import type { GridSize, OverlayContent, OverlayTemplate, ResolvedGridOptions, ThemeMode } from "../types/options";
 import type { PaneType } from "../services/columnModel";
-import { el } from "../lib/dom";
+import { el, syncPortalThemes } from "../lib/dom";
 
 const SIZE_CLASSES: GridSize[] = ["compact", "normal", "large"];
 export const PANES = ["left", "center", "right"] as const;
@@ -246,6 +246,7 @@ export class GridSkeleton {
     for (const s of SIZE_CLASSES) {
       this.root.classList.toggle(`mach-size--${s}`, s === size);
     }
+    syncPortalThemes(this.root);
   }
 
   private themeUnsub: (() => void) | null = null;
@@ -254,25 +255,21 @@ export class GridSkeleton {
     if (!this.root) return;
     this.themeUnsub?.();
     this.themeUnsub = null;
-    const dark = theme === "dark" || (theme === "auto" && this.systemPrefersDark());
-    this.root.classList.toggle("mach-theme-dark", dark);
-
-    if (theme === "auto" && typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      const mq = window.matchMedia("(prefers-color-scheme: dark)");
-      const handler = () => this.root.classList.toggle("mach-theme-dark", mq.matches);
+    const mq = theme === "auto" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
+    const apply = () => {
+      this.root.classList.toggle("mach-theme-dark", theme === "dark" || mq?.matches === true);
+      syncPortalThemes(this.root);
+    };
+    apply();
+    if (mq) {
       if (typeof mq.addEventListener === "function") {
-        mq.addEventListener("change", handler);
-        this.themeUnsub = () => mq.removeEventListener("change", handler);
+        mq.addEventListener("change", apply);
+        this.themeUnsub = () => mq.removeEventListener("change", apply);
       } else if (typeof mq.addListener === "function") {
-        mq.addListener(handler);
-        this.themeUnsub = () => mq.removeListener(handler);
+        mq.addListener(apply);
+        this.themeUnsub = () => mq.removeListener(apply);
       }
     }
-  }
-
-  private systemPrefersDark(): boolean {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
 
   setStriped(on: boolean): void {
@@ -295,6 +292,7 @@ export class GridSkeleton {
       this.root.classList.add(token);
       this.customClassTokens.push(token);
     }
+    syncPortalThemes(this.root);
   }
 
   private resolveOverlayContent(content: OverlayTemplate): OverlayContent {

@@ -11,7 +11,6 @@ import type { RefreshCellsParams } from "../types/api";
 import { RangeSelectionModel, type NormalizedRange } from "../services/rangeSelectionModel";
 import { RowDragController } from "../services/rowDragController";
 import { applyRowAppearance, resolveRowAppearance } from "./rowAppearance";
-import { ColumnViewportIndex } from "../services/columnViewportIndex";
 import { VariableSizeIndex } from "../services/variableSizeIndex";
 import { VirtualScrollCoordinates } from "./virtualScrollCoordinates";
 import { bindListeners, el, clamp } from "../lib/dom";
@@ -109,6 +108,12 @@ function fillPatternValue(pattern: FillPattern, offset: number): any {
 
 type CellRenderKind = "standard" | "group" | "detail" | "checkbox" | "drag" | "index" | "tree";
 
+function disclosureCaret(expanded: boolean, stateClass = ""): HTMLElement {
+  const caret = el("span", `mach-detail-toggle${expanded ? " mach-detail-toggle--open" : ""}${stateClass}`);
+  caret.textContent = "▶";
+  return caret;
+}
+
 export interface FocusedCell {
   rowIndex: number;
   colId: string;
@@ -128,7 +133,6 @@ export class BodyRenderer {
   private wheelInstalled = false;
   private hoverIndex = -1;
   private rowSizes = new VariableSizeIndex<RowNode<any>>();
-  private columnViewport = new ColumnViewportIndex();
   private rangeSelection = new RangeSelectionModel();
   private rangeDragging = false;
   private centerSource?: Column[];
@@ -192,7 +196,6 @@ export class BodyRenderer {
     this.pendingFlash = [];
     this.dirtyHeightNodes.clear();
     this.rowSizes.reset([], () => this.core.gridOptions.rowHeight);
-    this.columnViewport.update([]);
     this.measureCell?.remove();
     this.measureCell = null;
   }
@@ -250,8 +253,7 @@ export class BodyRenderer {
 
   applyContainerSizes(): void {
     const sk = this.core.skeleton;
-    this.columnViewport.update(this.core.columnModel.getPaneColumns("center"));
-    const contentWidth = this.columnViewport.totalWidth();
+    const contentWidth = this.core.columnModel.paneWidths.center.totalWidth();
     const displayed = this.core.rowModel.getDisplayedRows();
     const layout = this.resolveRowLayout(displayed.length);
     this.syncRowSizeIndex(displayed, layout);
@@ -409,7 +411,7 @@ export class BodyRenderer {
     let scrollbar = 0;
     if (auto) {
       // Measure this layout's horizontal overflow, rather than the previous column window.
-      rowContainers.center.style.width = `${this.columnViewport.totalWidth()}px`;
+      rowContainers.center.style.width = `${this.core.columnModel.paneWidths.center.totalWidth()}px`;
       viewport.style.overflowY = totalHeight <= maximum ? "hidden" : "auto";
     }
     bodyEl.style.height = auto ? `${height}px` : "";
@@ -685,22 +687,15 @@ export class BodyRenderer {
   }
 
   private paneColumnLefts(pane: PaneType, columns: Column[]): number[] {
-    if (pane === "center") {
-      const leftCount = this.core.columnModel.getPaneColumns("left").length;
-      return columns.map((column) => this.columnViewport.offsetAt(this.core.columnModel.getFlatIndex(column.id) - leftCount));
-    }
-    let offset = 0;
-    const lefts: number[] = [];
-    for (const column of columns) {
-      lefts.push(offset);
-      offset += column.currentWidth;
-    }
-    return lefts;
+    const model = this.core.columnModel;
+    const offsets = model.paneWidths[pane];
+    const start = model.getPaneOffset(pane);
+    return columns.map(column => offsets.offsetAt(model.getFlatIndex(column.id) - start));
   }
 
   private layoutPoolPane(
     pane: PaneType,
-    columns: Column[],
+    columns: readonly Column[],
     lefts: number[],
     variableHeights: boolean
   ): void {
@@ -729,10 +724,10 @@ export class BodyRenderer {
 
   private updateCenterWindow(): boolean {
     const viewport = this.core.skeleton.bodyViewports.center;
-    const cols = this.core.columnModel.getPaneColumns("center");
-    this.columnViewport.update(cols);
+    const model = this.core.columnModel;
+    const cols = model.getPaneColumns("center");
     const { first, lastExcl } = cols.length > 20
-      ? this.columnViewport.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
+      ? model.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
       : { first: 0, lastExcl: cols.length };
     if (cols === this.centerSource && first === this.centerFirst && lastExcl === this.centerLastExcl) return false;
     // An earlier span can reach the window. Only span-capable prefix columns need a slot.
@@ -1048,7 +1043,8 @@ export class BodyRenderer {
 
   private applySpanWidth(cell: HTMLElement, start: number, span: number): void {
     if (span === 1 && !cell.hasAttribute("aria-colspan")) return;
-    const width = `${this.columnViewport.offsetAt(start + span) - this.columnViewport.offsetAt(start)}px`;
+    const offsets = this.core.columnModel.paneWidths.center;
+    const width = `${offsets.offsetAt(start + span) - offsets.offsetAt(start)}px`;
     if (cell.style.width !== width) cell.style.width = width;
     if (span > 1) cell.setAttribute("aria-colspan", String(span));
     else cell.removeAttribute("aria-colspan");
@@ -1150,9 +1146,7 @@ export class BodyRenderer {
       this.renderGroupCell(cell, node, column);
     } else if (kind === "detail") {
       const expanded = this.core.rowModel.isRowExpanded(node.id);
-      const toggle = el("span", `mach-detail-toggle${expanded ? " mach-detail-toggle--open" : ""}`);
-      toggle.textContent = "▶";
-      cell.replaceChildren(toggle);
+      cell.replaceChildren(disclosureCaret(expanded));
       cell.classList.add("mach-cell--detail-toggle");
       this.resetSpanStyle(cell);
     } else if (kind === "checkbox") {
@@ -1240,9 +1234,8 @@ export class BodyRenderer {
       toggle.setAttribute("aria-label", node.treeLoadError ? "Retry loading children" : expanded ? "Collapse row" : "Expand row");
       toggle.setAttribute("aria-expanded", String(expanded));
       if (node.treeLoadError) toggle.title = "Retry loading children";
-      const icon = el("span", `mach-detail-toggle${expanded ? " mach-detail-toggle--open" : ""}${stateClass}`);
+      const icon = disclosureCaret(expanded, stateClass);
       icon.setAttribute("aria-hidden", "true");
-      icon.textContent = "▶";
       toggle.appendChild(icon);
       toggle.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") event.stopPropagation();
@@ -1334,8 +1327,7 @@ export class BodyRenderer {
     cell.setAttribute("aria-level", String(level + 1));
     const wrap = el("span", "mach-group-label");
     wrap.style.paddingLeft = `${level * 16}px`;
-    const toggle = el("span", `mach-detail-toggle${expanded ? " mach-detail-toggle--open" : ""}`);
-    toggle.textContent = "▶";
+    const toggle = disclosureCaret(expanded);
     const text = el("span", "mach-group-text");
     const groupColumn = this.core.columnModel.getRowGroupColumns()[level];
     const prefix = groupColumn?.colDef.headerName ? `${groupColumn.colDef.headerName}: ` : "";
@@ -1457,16 +1449,11 @@ export class BodyRenderer {
     return true;
   }
 
-  onDataChanged(): void {
-    if (this.core.isDisposed()) return;
+  prepareDataChange(): void {
     if (this.focusedCell && this.focusedCell.rowIndex >= this.core.rowModel.getDisplayedRowCount()) {
       this.setFocusedCell(null, null);
     }
     this.invalidateRangeCache();
-    this.applyContainerSizes();
-    this.updateRange(true);
-    this.refreshOverlays();
-    this.core.summaryRenderer.refresh();
   }
 
   refreshOverlays(): void {
@@ -1655,8 +1642,7 @@ export class BodyRenderer {
       return;
     }
     const local = range.c2 - leftCount;
-    this.columnViewport.update(centerCols);
-    const x = this.columnViewport.offsetAt(local + 1);
+    const x = cm.paneWidths.center.offsetAt(local + 1);
     const bottom = this.rowTop(Math.min(range.r2 + 1, this.core.rowModel.getDisplayedRowCount())) - this.rowOffset;
     const viewport = this.core.skeleton.bodyViewports.center;
     if (this.scrollCoordinates.compressed && (bottom < viewport.scrollTop || bottom > viewport.scrollTop + viewport.clientHeight)) {
@@ -1705,10 +1691,10 @@ export class BodyRenderer {
     const cm = this.core.columnModel;
     const leftCount = cm.getPaneColumns("left").length;
     const centerCols = cm.getPaneColumns("center");
-    this.columnViewport.update(centerCols);
-    const local = this.columnViewport.indexAt(x);
+    const offsets = cm.paneWidths.center;
+    const local = offsets.indexAt(x);
     if (local < 0) return leftCount;
-    const midpoint = this.columnViewport.offsetAt(local) + centerCols[local].currentWidth / 2;
+    const midpoint = offsets.offsetAt(local) + centerCols[local].currentWidth / 2;
     if (x < midpoint) return leftCount + local;
     if (local + 1 < centerCols.length) return leftCount + local + 1;
     return leftCount + centerCols.length - 1;
@@ -1774,7 +1760,7 @@ export class BodyRenderer {
   }
 
   private fillLine(
-    columns: Column[],
+    columns: readonly Column[],
     sourceStart: number,
     sourceEnd: number,
     targetEnd: number,
@@ -1864,11 +1850,9 @@ export class BodyRenderer {
     if (!this.focusedCell) return;
     this.scrollToIndex(this.focusedCell.rowIndex, "nearest");
 
-    const column = this.core.columnModel.getColumn(this.focusedCell.colId);
-    if (!column || column.pinned) return;
-    this.columnViewport.scrollColumnIntoView(
-      this.core.skeleton.bodyViewports.center, this.core.columnModel.getPaneColumns("center"), column
-    );
+    const model = this.core.columnModel;
+    const column = model.getColumn(this.focusedCell.colId);
+    if (column) model.scrollColumnIntoView(column);
   }
 
   scrollToIndex(rowIndex: number, position: "top" | "bottom" | "middle" | "nearest" = "top"): void {
@@ -2017,18 +2001,27 @@ export class BodyRenderer {
     return true;
   }
 
-  private emitCellClick(event: MouseEvent, node: RowNode<any>, index: number, column: Column): void {
-    const value = this.core.readCellValue(node, column);
-    const cellEvent = this.core.emit("cellClicked", {
+  private cellInteractionData(event: MouseEvent, node: RowNode<any>, rowIndex: number, column: Column) {
+    return {
       event,
       rowNode: node,
-      rowIndex: index,
+      rowIndex,
       column,
       colDef: column.colDef,
-      value
-    });
-    column.colDef.onCellClick?.(cellEvent);
-    this.core.emit("rowClicked", { event, rowNode: node, rowIndex: index });
+      value: this.core.readCellValue(node, column)
+    };
+  }
+
+  private emitCellClick(event: MouseEvent, node: RowNode<any>, index: number, column: Column, double = false): void {
+    const detail = this.cellInteractionData(event, node, index, column);
+    if (double) {
+      const cellEvent = this.core.emit("cellDoubleClicked", detail);
+      column.colDef.onCellDoubleClick?.(cellEvent);
+    } else {
+      const cellEvent = this.core.emit("cellClicked", detail);
+      column.colDef.onCellClick?.(cellEvent);
+    }
+    this.core.emit(double ? "rowDoubleClicked" : "rowClicked", { event, rowNode: node, rowIndex: index });
   }
 
   private maybeStartSingleClickEdit(node: RowNode<any>, index: number, column: Column): void {
@@ -2051,25 +2044,10 @@ export class BodyRenderer {
   private onBodyDblClick = (e: MouseEvent): void => {
     if (this.core.isDisposed()) return;
     if ((e.target as HTMLElement).closest(".mach-cell-editor-shell, .mach-row-editor-shell")) return;
-    const resolved = this.resolveEventTarget(e);
+    const resolved = this.resolveCellEvent(e);
     if (!resolved) return;
-    const { node, index, cellEl } = resolved;
-    if (node.isDetail || node.isGroup || !cellEl) return;
-    const colId = cellEl.dataset.colId ?? "";
-    const column = this.core.columnModel.getColumn(colId);
-    if (!column) return;
-
-    const value = this.core.readCellValue(node, column);
-    const event = this.core.emit("cellDoubleClicked", {
-      event: e,
-      rowNode: node,
-      rowIndex: index,
-      column,
-      colDef: column.colDef,
-      value
-    });
-    column.colDef.onCellDoubleClick?.(event);
-    this.core.emit("rowDoubleClicked", { event: e, rowNode: node, rowIndex: index });
+    const { node, index, column } = resolved;
+    this.emitCellClick(e, node, index, column, true);
 
     if (this.core.editingService.isEditable(node, column)) {
       this.core.editingService.start(index, column);
@@ -2078,21 +2056,12 @@ export class BodyRenderer {
 
   private onContextMenu = (e: MouseEvent): void => {
     if (this.core.isDisposed()) return;
-    const resolved = this.resolveEventTarget(e);
-    if (!resolved || resolved.node.isDetail || resolved.node.isGroup || !resolved.cellEl) return;
-    const { node, index, cellEl } = resolved;
-    const colId = cellEl.dataset.colId ?? "";
-    const column = this.core.columnModel.getColumn(colId);
-    if (!column) return;
-    this.core.emit("cellContextMenu", {
-      event: e,
-      rowNode: node,
-      rowIndex: index,
-      column,
-      colDef: column.colDef,
-      value: this.core.readCellValue(node, column)
-    });
+    const resolved = this.resolveCellEvent(e);
+    if (!resolved) return;
+    const { node, index, column } = resolved;
+    this.core.emit("cellContextMenu", this.cellInteractionData(e, node, index, column));
     if (this.core.gridOptions.contextMenu) {
+      const colId = column.id;
       e.preventDefault();
       if (this.core.gridOptions.enableRangeSelection && !this.normalizedRange()) {
         const colIdx = this.core.columnModel.getFlatIndex(colId);
@@ -2101,6 +2070,13 @@ export class BodyRenderer {
       this.core.contextMenuService.open(e.clientX, e.clientY, { rowIndex: index, colId });
     }
   };
+
+  private resolveCellEvent(event: MouseEvent): { node: RowNode<any>; index: number; column: Column } | undefined {
+    const resolved = this.resolveEventTarget(event);
+    if (!resolved || resolved.node.isDetail || resolved.node.isGroup || !resolved.cellEl) return;
+    const column = this.core.columnModel.getColumn(resolved.cellEl.dataset.colId ?? "");
+    if (column) return { node: resolved.node, index: resolved.index, column };
+  }
 
   private onMouseDown = (e: MouseEvent): void => {
     if (this.shouldIgnoreRangeMouseDown(e)) return;

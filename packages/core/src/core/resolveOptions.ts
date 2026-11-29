@@ -1,15 +1,15 @@
-import type { GridOptions, GridSize, ResolvedGridOptions } from "../types/options";
+import type { GridOptions, GridSize, PaginationConfig, ResolvedGridOptions } from "../types/options";
 import type { ColDef } from "../types/colDef";
 import { getByPath } from "../lib/path";
 import { normalizeAdvancedFilterModel } from "../lib/advancedFilter";
 import { finiteAtLeast, hasOwnOption, normalizeFinite, normalizePersistence } from "../lib/optionValues";
+import { applySchemaFilterPolicy } from "../lib/schema";
 
 export const DEFAULT_COL_DEF: Partial<ColDef> = {
   align: "center",
   sortable: true,
   resizable: true,
   movable: true,
-  filter: false,
   minWidth: 80
 };
 
@@ -78,16 +78,8 @@ function resolveSize(value: GridOptions["size"]): GridSize {
   return value && hasOwnOption(GRID_SIZE_PRESETS, value) ? value : "normal";
 }
 
-function resolvePageSizeOptions<TData>(options: GridOptions<TData>, pageSize: number): number[] {
-  const requested =
-    typeof options.pagination === "object" && Array.isArray(options.pagination?.pageSizeOptions)
-      ? options.pagination.pageSizeOptions
-      : undefined;
-  const values = requested
-    ? [...new Set(requested.map((value) => finiteAtLeast(value, 0, 1, true)).filter(Boolean))]
-    : [10, 20, 50, 100];
-  if (!values.includes(pageSize)) values.push(pageSize);
-  return values.sort((left, right) => left - right);
+export function pageAtSize(page: number, previousSize: number, nextSize: number): number {
+  return Math.floor((page - 1) * previousSize / nextSize) + 1;
 }
 
 export function rowIdFromKey<TData>(rowKey: NonNullable<GridOptions<TData>["rowKey"]>, data: TData): string {
@@ -122,24 +114,41 @@ function resolveDataAndLayout<TData>(options: GridOptions<TData>, size: GridSize
   };
 }
 
-function resolvePagination<TData>(options: GridOptions<TData>) {
-  const config = typeof options.pagination === "object" ? options.pagination : undefined;
-  const pageSize = finiteAtLeast(
-    config?.pageSize,
-    20,
-    1,
-    true
-  );
+const defaultPagination = () => ({
+  paginationEnabled: true, paginationMode: "client" as "client" | "server", paginationPage: 1,
+  paginationTotal: 0, paginationPageSize: 20, paginationPageSizeOptions: [10, 20, 50, 100],
+  paginationShowTotal: true, paginationShowSizeSelector: true, paginationShowPageJump: false
+});
+
+type ResolvedPagination = ReturnType<typeof defaultPagination>;
+
+function paginationPresentation(config: PaginationConfig, previous: ResolvedPagination) {
+  const choices = config.pageSizeOptions;
   return {
-    paginationEnabled: options.pagination !== false && options.datasource == null,
-    paginationMode: config?.mode === "server" ? "server" as const : "client" as const,
-    paginationPage: finiteAtLeast(config?.page, 1, 1, true),
-    paginationTotal: finiteAtLeast(config?.total, 0, 0, true),
+    paginationPageSizeOptions: Array.isArray(choices)
+      ? [...new Set(choices.map((value) => finiteAtLeast(value, 0, 1, true)).filter(Boolean))].sort((a, b) => a - b)
+      : previous.paginationPageSizeOptions,
+    paginationShowTotal: config.showTotal ?? previous.paginationShowTotal,
+    paginationShowSizeSelector: config.showPageSizeSelector ?? previous.paginationShowSizeSelector,
+    paginationShowPageJump: config.showPageJump ?? previous.paginationShowPageJump
+  };
+}
+
+/** Display settings and navigation share the same validation at mount and update. */
+export function resolvePagination(pagination: GridOptions["pagination"], previous = defaultPagination()): ResolvedPagination {
+  const config = typeof pagination === "object" && pagination || {};
+  const mode = config.mode === "server" || config.mode === "client" ? config.mode : previous.paginationMode;
+  const pageSize = finiteAtLeast(config.pageSize, previous.paginationPageSize, 1, true);
+  const previousPage = !previous.paginationEnabled || mode !== previous.paginationMode ? 1
+    : pageAtSize(previous.paginationPage, previous.paginationPageSize, pageSize);
+  return {
+    // Track the requested setting. Infinite data gates only the effective pagination state.
+    paginationEnabled: pagination !== false,
+    paginationMode: mode,
+    paginationPage: finiteAtLeast(config.page, previousPage, 1, true),
+    paginationTotal: finiteAtLeast(config.total, previous.paginationTotal, 0, true),
     paginationPageSize: pageSize,
-    paginationPageSizeOptions: resolvePageSizeOptions(options, pageSize),
-    paginationShowTotal: config?.showTotal !== false,
-    paginationShowSizeSelector: config?.showPageSizeSelector !== false,
-    paginationShowPageJump: config?.showPageJump === true
+    ...paginationPresentation(config, previous)
   };
 }
 
@@ -240,7 +249,7 @@ export function resolveOptions<TData>(userOptions: GridOptions<TData>): Resolved
     rowDragPolicy: userOptions.rowDragPolicy,
     undoStackSize: finiteAtLeast(userOptions.undoStackSize, 100, 0, true),
     asyncTransactionWaitMillis: finiteAtLeast(userOptions.asyncTransactionWaitMillis, 16, 0, true),
-    ...resolvePagination(userOptions),
+    ...resolvePagination(userOptions.pagination),
     ...resolveWatermark(userOptions),
     ...resolveInteraction(userOptions),
     ...resolveDatasource(userOptions),
@@ -280,6 +289,7 @@ export function mergeColDef<TData>(
   }
   const merged = { ...defaults, ...typedDefaults, ...colDef } as ColDef<TData>;
   merged.align ??= defaults.align ?? "center";
+  applySchemaFilterPolicy(colDef, merged, typedDefaults.filter ?? defaults.filter);
   if (merged.status && !merged.cellRenderer) merged.cellRenderer = "statusTag";
   return merged;
 }

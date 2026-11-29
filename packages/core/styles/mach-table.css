@@ -2043,6 +2043,7 @@
   display: flex;
   flex-direction: column;
   width: min(340px, calc(100vw - 24px));
+  max-width: 100%;
   height: 100%;
   background: var(--mach-body-bg);
   color: var(--mach-body-fg);

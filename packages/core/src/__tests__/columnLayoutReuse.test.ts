@@ -30,6 +30,47 @@ function bodyCell(grid: GridCore, colId: string): HTMLElement {
 }
 
 describe("pooled column layout prefix reuse", () => {
+  it("keeps one column geometry across panes without measuring widths during a scroll", () => {
+    const grid = mount({ pinnedTopRowData: [{ id: "top", c0: "pinned" }] });
+    const viewport = grid.skeleton.bodyViewports.center;
+    Object.defineProperties(viewport, { clientWidth: { value: 320 }, clientHeight: { value: 300 } });
+    grid.api.view.refreshLayout();
+    grid.api.columns.setWidth("c0", 160);
+    grid.api.columns.setPinned("c1", "left");
+    grid.api.columns.move("c3", 1);
+    const scan = vi.spyOn(ColumnViewportIndex.prototype, "update");
+
+    for (const left of [1, 2, 41, 81, 121, 161]) {
+      viewport.scrollLeft = left;
+      grid.bodyRenderer.syncScroll();
+    }
+
+    expect(scan).not.toHaveBeenCalled();
+    const root = grid.skeleton.root;
+    const offset = (selector: string) => root.querySelector<HTMLElement>(selector)?.style.left;
+    expect(offset('.mach-header-cell[data-col-id="c3"]')).toBe("160px");
+    expect(bodyCell(grid, "c3").style.left).toBe("160px");
+    expect(offset('.mach-pinned-row .mach-cell[data-col-id="c3"]')).toBe("160px");
+    expect(offset('.mach-header-cell[data-col-id="c1"]')).toBe("0px");
+  });
+
+  it("reuses visible order until moving, hiding, or pinning changes its snapshot", () => {
+    const { api, columnModel } = mount();
+    const initial = columnModel.getOrderedVisible();
+    api.columns.setWidth("c0", 160);
+    expect(columnModel.getOrderedVisible()).toBe(initial);
+    api.columns.move("c2", 0);
+    const reordered = columnModel.getOrderedVisible();
+    expect(reordered[0].id).toBe("c2");
+    api.columns.setVisible("c0", false);
+    const withoutHidden = columnModel.getOrderedVisible();
+    expect(withoutHidden.some(column => column.id === "c0")).toBe(false);
+    api.columns.setPinned("c1", "left");
+    expect(columnModel.getOrderedVisible()[0].id).toBe("c1");
+    expect(initial.slice(0, 3).map(column => column.id)).toEqual(["c0", "c1", "c2"]);
+    expect(reordered[0].id).toBe("c2");
+  });
+
   it("lays out the bounded cell pool without rescanning every column", () => {
     const grid = mount();
     const scan = vi.spyOn(ColumnViewportIndex.prototype, "update");

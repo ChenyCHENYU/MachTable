@@ -1,4 +1,16 @@
-import type { ColDef, ColDefGroup } from "../types/colDef";
+import type { ColDef, ColDefGroup, FilterType } from "../types/colDef";
+
+// Keep inferred filters distinguishable from field overrides when consumers copy a definition.
+const schemaFilterHint = Symbol();
+type SchemaColumn<TData> = ColDef<TData> & { [schemaFilterHint]?: FilterType };
+
+/** An explicit column filter wins. Inherited true retains the schema's type inference. */
+export function applySchemaFilterPolicy<TData>(
+  column: ColDef<TData>, merged: ColDef<TData>, policy: ColDef<TData>["filter"]
+): void {
+  const inferred = (column as SchemaColumn<TData>)[schemaFilterHint];
+  if (inferred && column.filter === inferred && policy !== undefined && policy !== true) merged.filter = policy;
+}
 
 export type GridSchemaFieldType = "string" | "number" | "date" | "select" | "boolean";
 
@@ -60,8 +72,7 @@ function selectFormatter(options: SchemaSelectOption[]): (p: { value: any }) => 
   };
 }
 
-function filterForField(field: GridSchemaField, type: GridSchemaFieldType): ColDef<any>["filter"] {
-  if (field.filterable === false) return false;
+function filterForType(type: GridSchemaFieldType): FilterType {
   if (type === "number") return "number";
   if (type === "date") return "date";
   if (type === "select" || type === "boolean") return "set";
@@ -88,7 +99,8 @@ function applyFieldType(colDef: ColDef<any>, field: GridSchemaField, type: GridS
 
 function fieldToColDef(field: GridSchemaField): ColDef<any> {
   const type = field.type ?? "string";
-  const colDef: ColDef<any> = {
+  const filter = filterForType(type);
+  const colDef: SchemaColumn<any> = {
     colId: field.field,
     field: field.field,
     headerName: field.title ?? field.field,
@@ -99,11 +111,12 @@ function fieldToColDef(field: GridSchemaField): ColDef<any> {
     pinned: field.pinned ?? undefined,
     hide: field.hidden ?? false,
     editable: field.editable ?? false,
-    sortable: field.sortable ?? true,
-    resizable: field.resizable ?? true,
-    filter: filterForField(field, type),
+    filter: field.filterable === false ? false : filter,
     cellClass: field.cellClass
   };
+  if (field.sortable != null) colDef.sortable = field.sortable;
+  if (field.resizable != null) colDef.resizable = field.resizable;
+  if (field.filterable == null) colDef[schemaFilterHint] = filter;
   applyFieldType(colDef, field, type);
   return colDef;
 }

@@ -29,6 +29,8 @@ const options: GridOptions<Plan> = {
 
 服务端分页、datasource 或外部排序维护顺序时，设置 `applyRowDrag: false`，在 `onRowDragEnd` 保存业务顺序并重新提供 rowData。未安装额外策略时，该模式只发出单条扁平行移动意图，`applied` 为 false；树形仍禁用。下方可选 `/ordering` 控制器提供显式的多行和树形策略，分组行仍不可拖动。随机加载的占位行不可拖动。拖动过程中显示行集合发生变化会取消此次移动。
 
+外部保存使用 `intent.rowIds`、`intent.targetId` 和 `intent.position`。筛选或分页可能隐藏两行之间的数据，即使显示下标相同，拖到另一行的前后仍会发出意图，由服务端按实际顺序判断是否需要移动。
+
 `fromIndex` 是移动前显示下标，`targetIndex` 是移动后显示下标。保留的 `toIndex` 是历史插入边界（向下移动时通常比最终下标多 1），新接入请使用 `targetIndex`。自动模式先完成移动，再发出事件，回调中可读取最新顺序。直接调用 `api.rows.reorder(from, to)` 使用最终目标下标；无效输入或不支持的模式返回 false，不发出交互事件。
 
 ## 可选业务排序：多行、树形与保存

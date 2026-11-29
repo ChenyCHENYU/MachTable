@@ -94,7 +94,7 @@ React 直接导入组件即可。需要统一约定时再增加 Provider：
 
 例如公共 `defaults.columnMenu: true` 会被内置 `detail` 的 `false` 覆盖，单表 `columnMenu: true` 又可覆盖它。主题与密度不在场景里强制指定，继续继承公共 defaults。
 
-`undefined` 表示继承；`false` 是明确关闭。数值仍受各选项的合法范围约束。数组整体替换；`defaultColDef`、`locale`、`components`、`columnTypes`、`pagination`、`statusBar` 和 `watermark` 复用各自的对象合并规则。
+省略配置或传 `undefined` 都表示继承，`false` 表示明确关闭。例如 `pagination: { showPageJump: undefined }` 会保留上一层的跳页设置。数值仍受各选项的合法范围约束。数组整体替换，`defaultColDef`、`locale`、`components`、`columnTypes`、`pagination`、`statusBar` 和 `watermark` 按各自的对象合并规则处理。
 
 ## 退出或切换场景
 

@@ -1,7 +1,8 @@
-import { effectScope, nextTick, ref } from "vue";
+import { effectScope, nextTick, ref, watch } from "vue";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { GridApi, PaginationChangedEvent, SortChangedEvent } from "@agile-team/mach-table";
 import { useMachTableQuery, type MachTablePageResult, type UseMachTableQueryOptions } from "../useMachTableQuery";
+import { useMachTableController } from "../useMachTableController";
 
 type Row = { id: string };
 const disposers: (() => void)[] = [];
@@ -28,6 +29,80 @@ function setup(options: Partial<UseMachTableQueryOptions<Row, { status: string }
 }
 
 describe("Vue remote page recovery", () => {
+  it("starts on the configured first page and preserves remote controller display and event settings", async () => {
+    const scope = effectScope();
+    disposers.push(() => scope.stop());
+    const onGridReady = vi.fn();
+    const onSelectionChanged = vi.fn();
+    const response = { rows: [{ id: "first" }], total: 10, columns: ["id"] };
+    const request = vi.fn(async () => response);
+    const controller = scope.run(() => useMachTableController({
+      config: { pagination: { pageSize: 8, pageSizeOptions: [8, 16], showTotal: false, showPageSizeSelector: false, showPageJump: true }, onGridReady, onSelectionChanged },
+      query: {
+        query: {}, rowKey: "id", initialPage: 3, pageSize: 2, request,
+        onSuccess: (result) => expectTypeOf(result).toEqualTypeOf<typeof response>()
+      }
+    }))!;
+
+    await vi.waitFor(() => expect(controller.query?.rows.value).toEqual(response.rows));
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ page: 3, pageSize: 2 }));
+    expect(controller.bindings.value.pagination).toMatchObject({
+      mode: "server", page: 3, pageSizeOptions: [2, 8, 16], showTotal: false, showPageSizeSelector: false, showPageJump: true
+    });
+    controller.bindings.value.onPaginationChanged?.({ page: 2, pageSize: 2, source: "options" } as PaginationChangedEvent<Row>);
+    expect(controller.query?.page.value).toBe(3);
+    expect(request).toHaveBeenCalledOnce();
+    const setRows = vi.fn();
+    const api = { isDestroyed: () => false, selection: { setRows } } as unknown as GridApi<Row>;
+    controller.bindings.value.onGridReady?.({ api } as Parameters<NonNullable<typeof controller.bindings.value.onGridReady>>[0]);
+    controller.bindings.value.onSelectionChanged?.({ api, selectedRows: response.rows } as Parameters<NonNullable<typeof controller.bindings.value.onSelectionChanged>>[0]);
+    await nextTick();
+    expect(onGridReady).toHaveBeenCalledOnce();
+    expect(onSelectionChanged).toHaveBeenCalledOnce();
+    expect(setRows).toHaveBeenCalledWith(response.rows, true);
+  });
+
+  it("uses the table page size if the remote controller omits it", () => {
+    const scope = effectScope();
+    disposers.push(() => scope.stop());
+    const request = vi.fn(async () => ({ rows: [], total: 0 }));
+    scope.run(() => useMachTableController({
+      config: { pagination: { pageSize: 15, pageSizeOptions: [15, 45] } },
+      query: { query: {}, rowKey: "id", request }
+    }));
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pageSize: 15 }));
+  });
+
+  it("keeps accepted state when the observer fails and detaches request input", async () => {
+    const failure = new Error("notification failure");
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    const input = { status: "before" };
+    const pendingPage = deferred();
+    const onError = vi.fn();
+    const { remote, request } = setup({ query: input, initialPage: 1, onError, onSuccess: () => { throw failure; } });
+    request.mockReturnValue(pendingPage.promise);
+    remote.applySelectionState({ mode: "explicit", selectedKeys: ["first"] });
+    const observe = vi.fn();
+    const stop = watch(remote.rows, (rows) => observe(rows, remote.total.value, remote.selectedRows.value), { flush: "sync" });
+    disposers.push(stop);
+    const pending = remote.reload();
+    input.status = "after";
+    expect(request.mock.lastCall?.[0].query.status).toBe("before");
+    const accepted = { id: "first" };
+    pendingPage.resolve({ rows: [accepted], total: 10 });
+    await pending;
+
+    expect(remote.error.value).toBeNull();
+    expect(remote.rows.value).toEqual([accepted]);
+    expect(remote.selectedRows.value).toEqual([accepted]);
+    expect(remote.total.value).toBe(10);
+    expect(observe).toHaveBeenCalledExactlyOnceWith([accepted], 10, [accepted]);
+    expect(onError).not.toHaveBeenCalled();
+    expect(reported).toHaveBeenCalledWith(expect.stringContaining("onSuccess"), failure);
+    reported.mockRestore();
+  });
+
   it("infers the complete accepted response and preserves explicit row and query types", async () => {
     type Criteria = { plant: string };
     type ReportPage = MachTablePageResult<Row> & { columns: readonly string[]; variant: "detail" };
@@ -185,6 +260,7 @@ describe("Vue remote page recovery", () => {
 
   it.each([
     { rows: [{ id: "duplicate" }, { id: "duplicate" }], total: 4 },
+    { rows: [{ id: "impossible" }], total: 0 },
     { rows: [], total: -1 }
   ])("keeps the accepted state when recovery returns invalid rows or totals", async (invalid) => {
     const { remote, request, onSuccess } = setup({ selectionScope: "page" });

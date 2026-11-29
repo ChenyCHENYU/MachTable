@@ -247,6 +247,8 @@ export interface RowDragEndEvent<TData = any> extends GridEventBase<TData> {
 
 export interface PaginationChangedEvent<TData = any> extends GridEventBase<TData> {
   type: "paginationChanged";
+  /** Applying options publishes state without requesting a page. */
+  source?: "options";
   page: number;
   pageSize: number;
   pageCount: number;

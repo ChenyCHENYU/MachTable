@@ -96,6 +96,28 @@ describe("identity-aware preference transport", () => {
     first.dispose(); second.dispose();
   });
 
+  it("prevents an earlier table instance from writing over the replacement after a late network delivery", async () => {
+    let state = snapshot(120), revision = "r1";
+    const delayed = deferred<void>();
+    const commit = ({ expectedRevision, state: next }: GridPreferenceSaveRequest) => {
+      if (expectedRevision !== revision) throw new GridPreferenceConflictError(expectedRevision, revision);
+      state = next;
+      return { revision: revision = "r2" };
+    };
+    const load = () => ({ state, revision });
+    const old = createGridPreferenceStore(options({ load, save: async request => { await delayed.promise; return commit(request); } }));
+    const replacement = createGridPreferenceStore(options({ load, save: commit }));
+    await old.load("orders");
+    const pending = old.save("orders", snapshot(150));
+    const failed = expect(pending).rejects.toMatchObject({ name: "GridPreferenceConflictError", expectedRevision: "r1", actualRevision: "r2" });
+    await tick();
+    await replacement.save("orders", snapshot(220));
+    delayed.resolve();
+    await failed;
+    expect(state.columns[0].width).toBe(220);
+    old.dispose(); replacement.dispose();
+  });
+
   it("isolates tenant, user, page and schema identity and aborts old-account queues", async () => {
     let identity = account();
     const slow = deferred<{ state: GridState; revision: string } | null>();

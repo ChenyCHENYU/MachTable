@@ -18,7 +18,7 @@ export interface PreparedImportRow { data: Record<string, any>; node: RowNode; c
 export interface PreparedImport { rows: PreparedImportRow[]; issues: ImportIssue[] }
 export interface ImportValueContext {
   columns(): Column[];
-  visibleColumns(): Column[];
+  visibleColumns(): readonly Column[];
   read(node: RowNode, column: Column): any;
   editable(node: RowNode, column: Column): boolean;
   parse(node: RowNode, column: Column, value: unknown, oldValue: unknown): any;

@@ -145,10 +145,49 @@ describe("pagination", () => {
 
   it("creates and removes the optional jump control when pagination options change", () => {
     const { api, host } = createPagedGrid(100);
-    api.updateOptions({ pagination: { pageSize: 20, showPageJump: true } });
+    api.pagination.setPage(2);
+    const listener = vi.fn();
+    api.on("paginationChanged", listener);
+    const sizes = [10, 10, 0];
+    api.updateOptions({ pagination: { showPageJump: true, showTotal: false, showPageSizeSelector: false, pageSizeOptions: sizes } });
     expect(host.querySelector(".mach-pagination-jump")).toBeTruthy();
-    api.updateOptions({ pagination: { pageSize: 20, showPageJump: false } });
+    expect(api.pagination.getPage()).toBe(2);
+    expect(api.rows.getAt(0)?.data?.id).toBe("r20");
+    expect(host.querySelector<HTMLElement>(".mach-pagination-total")?.hidden).toBe(true);
+    expect(host.querySelector(".mach-pagination-size-control")).toBeNull();
+    api.updateOptions({ pagination: { showPageJump: false, showTotal: true, showPageSizeSelector: true } });
     expect(host.querySelector(".mach-pagination-jump")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".mach-pagination-total")?.hidden).toBe(false);
+    expect(host.querySelector(".mach-pagination-size-control")).toBeTruthy();
+    expect(listener).not.toHaveBeenCalled();
+    api.pagination.setPageSize(17);
+    expect(host.querySelector<HTMLSelectElement>("select.mach-pagination-size")?.value).toBe("17");
+    expect(sizes).toEqual([10, 10, 0]);
+    api.destroy();
+  });
+
+  it("notifies server pagination listeners after the new rows are accepted and preserves remote mode on visual changes", () => {
+    const { api } = createPagedGrid(2, { mode: "server", page: 1, pageSize: 2, total: 6 });
+    const observed: unknown[] = [];
+    api.on("paginationChanged", (event) => observed.push([event.page, event.total, api.rows.getAt(0)?.data?.id, event.source]));
+    api.updateOptions({ rowData: makeRows(6).slice(2, 4), pagination: { page: 2, total: 8 } });
+    api.updateOptions({ pagination: { showPageJump: true } });
+    expect(observed).toEqual([[2, 8, "r2", "options"]]);
+    expect(api.getOption("pagination")).toMatchObject({ mode: "server", page: 2, total: 8, showPageJump: true });
+    api.destroy();
+  });
+
+  it("keeps requested pagination when switching data sources and normalizes invalid sizes", () => {
+    const { api } = createPagedGrid(6, { pageSize: 3 });
+    api.updateOptions({ datasource: { getRows: () => undefined } });
+    expect(api.pagination.isEnabled()).toBe(false);
+    api.updateOptions({ datasource: undefined, pagination: { pageSize: 2 } });
+    expect(api.pagination.isEnabled()).toBe(true);
+    expect(api.pagination.getPageCount()).toBe(3);
+    expect(api.rows.getCount()).toBe(2);
+    api.updateOptions({ pagination: { pageSize: -5 } });
+    api.pagination.setPageSize(Infinity);
+    expect(api.pagination.getPageSize()).toBe(2);
     api.destroy();
   });
 

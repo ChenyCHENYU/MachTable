@@ -31,16 +31,17 @@ MachTable 的视觉体系由 **分层设计令牌** 驱动：全部样式限定�
 | `--mach-cell-border-color` | `transparent` | 纵向网格线（`showCellBorders` 时覆盖） |
 | `--mach-border-width` | `1px` | 通用线宽（0.5px 细线质感可覆写） |
 | `--mach-header-border-width` | `1px` | 表头底线宽 |
-| `--mach-header-accent-color` | `var(--mach-border-color)` | **表头强调底线色**——设为品牌色即得经典强调线风格 |
+| `--mach-header-accent-color` | `#d9e1eb` | 表头强调底线色 |
 
 ### 底色与前景
 
 | 变量 | 默认 | 用途 |
 | --- | --- | --- |
-| `--mach-header-bg` / `--mach-header-group-bg` | `#fafbfd` / `#f4f6fa` | 一级表头 / 多级表头分组行（自带层次差） |
-| `--mach-header-fg` | `#475569` | 表头文字 |
+| `--mach-header-bg` / `--mach-header-group-bg` | `#f4f7fb` / `#edf2f8` | 普通表头与分组表头底色 |
+| `--mach-header-fg` | `#344054` | 表头文字 |
 | `--mach-body-bg` / `--mach-body-fg` | `#ffffff` / `#26303f` | 表体底/文字 |
 | `--mach-row-hover-bg` / `--mach-row-selected-bg` / `--mach-zebra-bg` | `#f6f8fa` / `#eff6ff` / `#fafbfd` | 悬停/选中/斑马纹 |
+| `--mach-row-selected-marker-width` / `--mach-selection-fg` | `2px` / `#fff` | 选中行起始标记宽度与勾选前景色 |
 
 ### 焦点与滚动条
 
@@ -55,7 +56,7 @@ MachTable 的视觉体系由 **分层设计令牌** 驱动：全部样式限定�
 | --- | --- |
 | `--mach-font-family` | 系统栈含 PingFang/雅黑 |
 | `--mach-font-size` / `--mach-font-size-sm` | `13px` / `12px` |
-| `--mach-header-font-weight` | `600` |
+| `--mach-header-font-weight` | `650` |
 | `--mach-cell-padding` | 按密度 6/9/12px |
 
 ### 形状 / 阴影 / 动效 / 层级
@@ -74,9 +75,10 @@ createGrid(host, { size: "compact" });   // 12px / 30px / 6px
 createGrid(host, { size: "normal" });    // 13px / 36px / 9px（默认）
 createGrid(host, { size: "large" });     // 14px / 44px / 12px
 api.updateOptions({ size: "large" });    // 运行时切换
+api.updateOptions({ rowHeight: 28, headerHeight: 36 });
 ```
 
-非标密度直接覆写：`.mach-root { --mach-row-h: 28px; }`。
+自定义行高和表头高度使用 `rowHeight`、`headerHeight`。这两个配置也驱动虚拟滚动、固定列和合并单元格的定位，切换 `size` 时仍然优先。动态行高使用 `getRowHeight`。
 
 ## 客户定制三种深度
 
@@ -84,18 +86,19 @@ api.updateOptions({ size: "large" });    // 运行时切换
 
 ```css
 /* 客户品牌：绿色 + 圆角 + 表头品牌强调线 */
-.brand-grid {
+.mach-root.brand-grid {
   --mach-primary: #0a7d55;
   --mach-primary-weak: #0a7d5522;
   --mach-header-accent-color: var(--mach-primary);  /* 表头底边强调线 */
   --mach-radius: 8px;
-  --mach-row-h: 32px;
 }
 ```
 
 ```ts
-createGrid(host, { className: "brand-grid" });
+createGrid(host, { className: "brand-grid", rowHeight: 32 });
 ```
+
+Vue 使用 `grid-class-name`，React 使用 `gridClassName`，把定制类应用到表格内部根元素。覆盖规则放在基础样式之后，Vue 的 scoped 样式可以通过 `:deep(.mach-root.brand-grid)` 定位。深色模式可使用 `.mach-root.mach-theme-dark.brand-grid` 声明专用配色。全应用共用的 `theme` 和 `size` 可以在 [场景与配置](/guide/configuration) 中统一声明。
 
 ### 深度二：整套主题类（暗色已内置）
 
@@ -117,7 +120,7 @@ createGrid(host, { className: "brand-grid" });
 
 ## 表头与多级表头展示规则
 
-- 一级表头：`--mach-header-bg` 底 + `--mach-header-fg` 600 字重 + 底部 `--mach-header-accent-color` 强调线（默认灰，可品牌化）
+- 一级表头使用 `--mach-header-bg` 和 `--mach-header-fg`，字重与底线分别由 `--mach-header-font-weight` 和 `--mach-header-accent-color` 控制。
 - 多级分组行：`--mach-header-group-bg` 略深制造层次，文字居中，底边常规分隔线
 - 排序激活列：表头文字变 `--mach-primary`（与指示图标同色）
 - 筛选激活列：漏斗图标高亮，完整条件可在筛选面板查看
@@ -152,7 +155,7 @@ createGrid(host, { className: "brand-grid" });
 | `.mach-filter-panel` / `.mach-context-menu` / `.mach-column-panel` | 弹层 |
 | `.mach-fill-handle` / `.mach-row-drag-handle` / `.mach-detail-toggle` / `.mach-editor-input` | 手柄 / 编辑器 |
 
-筛选、列设置、上下文菜单、操作菜单、抽屉、提示和列拖动预览会从所属 `.mach-root` 复制已解析的主题变量与 `color-scheme`。表头筛选、列设置和下拉选项优先挂到所属的 `aria-modal="true"` 容器或已打开的原生 `<dialog>`，普通页使用 `document.body`。同页的表格可以各自使用主题，宿主无需为浮层重复声明变量。
+筛选、列设置、上下文菜单、操作菜单、抽屉、提示和列拖动预览会从所属 `.mach-root` 复制已解析的主题变量与 `color-scheme`。表头工具、下拉选项、行操作、右键菜单和单元格提示优先挂到所属的 `aria-modal="true"` 容器或已打开的原生 `<dialog>`，普通页使用 `document.body`。同页的表格可以各自使用主题，宿主无需为浮层重复声明变量。更新表格的 `theme` 时，打开的筛选等浮层同步换色，输入中的内容和焦点会保留。
 
 ## 数字对齐
 

@@ -147,7 +147,8 @@ export class ResizeService {
     const active = this.activeColumnResize;
     // Pointer movement alone must not turn an unchanged automatic column into a manual one.
     if (!active?.didResize || !this.core.columnModel.setColumnWidth(active.column, this.pendingWidth)) return;
-    this.core.relayoutColumns();
+    // Update the footer geometry during the gesture. Recalculate values once at commit.
+    this.core.relayoutColumns(true);
     this.updateFeedback(active);
     this.core.emitColumnResize(active.column, false);
   }

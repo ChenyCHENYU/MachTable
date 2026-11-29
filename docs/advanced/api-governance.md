@@ -30,12 +30,9 @@ MachTable 遵循 API Governance V6：公开能力必须有唯一职责、稳定�
 
 ## GridOptions 规则
 
-每个非事件 Option 必须登记在 `GRID_OPTION_META`：
+每个非事件配置项都要登记字段和值类别。Core 共享这份清单进行运行时类型校验，Vue 和 React 用它收集并比较组件配置。
 
-- 值类别和运行时校验规则。
-- Vue/React 更新策略。
-- 是否可进入应用 defaults/preset。
-- 修改后需要触发的模型、布局或视图失效级别。
+新增配置时还要核对其初始值、运行时更新、场景继承及对模型和视图的影响。由对应配置或服务模块定义这些行为并提供回归测试。
 
 应用配置中心只接受无实例身份的稳定约定。`rowData`、`columnDefs`、请求状态、初始状态和 `persistence` 等字段在默认严格模式下直接拒绝；`components` 与 `columnTypes` 使用顶层专用注册字段。
 

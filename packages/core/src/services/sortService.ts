@@ -6,7 +6,7 @@ import type { Column } from "./column";
 export function sortNodes<TData>(
   nodes: RowNode<TData>[],
   sortModel: SortModel,
-  columns: Column[],
+  columns: readonly Column[],
   getCellValue: (node: RowNode<TData>, column: Column) => any
 ): RowNode<TData>[] {
   const byId = new Map(columns.map((column) => [column.id, column]));

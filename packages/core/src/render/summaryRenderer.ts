@@ -35,14 +35,14 @@ export class SummaryRenderer {
     this.footerEl.style.display = visible ? "" : "none";
   }
 
-  refresh(): void {
+  refresh(recalculate = true): void {
     if (!this.footerEl || this.core.isDisposed()) return;
     const show = this.core.gridOptions.showSummary;
     this.setVisible(show);
     if (!show) return;
 
     const method = this.core.gridOptions.summaryMethod;
-    const masterRows = this.core.rowModel.getDisplayedRows().filter((n) => !n.isDetail && !n.isGroup);
+    const masterRows = recalculate ? this.core.rowModel.getDisplayedRows().filter((n) => !n.isDetail && !n.isGroup) : null;
 
     for (const pane of PANES) {
       const cols = this.core.columnModel.getPaneColumns(pane);
@@ -63,6 +63,7 @@ export class SummaryRenderer {
         cell.style.width = `${col.currentWidth}px`;
         x += col.currentWidth;
 
+        if (!masterRows) return;
         if (col.hasCheckbox || col.isDetailToggle || col.colDef.rowDrag) {
           cell.textContent = "";
           return;

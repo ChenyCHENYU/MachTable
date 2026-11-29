@@ -4,7 +4,8 @@ import type { CellRendererParams } from "../types/params";
 import type { CellRendererFn } from "../types/colDef";
 import type { ActionPolicyContext } from "../types/options";
 import type { GridChange } from "../types/api";
-import { applyPortalTheme, el, positionAnchoredPortal } from "./dom";
+import { mountPortal, unmountThemedPortal, el, handlePortalMenuKey, positionAnchoredPortal } from "./dom";
+import { trackAnchoredPortal } from "./anchoredDialog";
 import { DEFAULT_LOCALE } from "./locale";
 
 export type { BuiltInActionIcon } from "./actionIcons";
@@ -140,13 +141,16 @@ export interface RowActionsConfig<TData = any> extends Omit<ActionButtonsConfig<
 
 let openActionSurface: HTMLElement | null = null;
 let openActionAnchor: HTMLElement | null = null;
+let stopTrackingActionMenu: (() => void) | undefined;
 
 export function closeGridActionSurface(root: HTMLElement): void {
   if (openActionAnchor && root.contains(openActionAnchor)) closeActionSurface();
 }
 
 function closeActionSurface(restoreFocus = false): void {
-  openActionSurface?.remove();
+  stopTrackingActionMenu?.();
+  stopTrackingActionMenu = undefined;
+  unmountThemedPortal(openActionSurface);
   openActionSurface = null;
   if (openActionAnchor) {
     openActionAnchor.setAttribute("aria-expanded", "false");
@@ -166,27 +170,7 @@ function onActionSurfaceOutside(event: MouseEvent): void {
 }
 
 function onActionSurfaceKeyDown(event: KeyboardEvent): void {
-  if (!openActionSurface) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeActionSurface(true);
-    return;
-  }
-  const buttons = [...openActionSurface.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-  if (buttons.length === 0) return;
-  if (event.key === "Tab") {
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if ((!event.shiftKey && current === buttons.length - 1) || (event.shiftKey && current <= 0)) {
-      event.preventDefault();
-      buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
-    }
-    return;
-  }
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  event.preventDefault();
-  const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-  const delta = event.key === "ArrowDown" ? 1 : -1;
-  buttons[(current + delta + buttons.length) % buttons.length].focus();
+  if (openActionSurface) handlePortalMenuKey(event, openActionSurface, closeActionSurface);
 }
 
 interface SurfaceItem {
@@ -219,11 +203,10 @@ function showActionMenu(anchor: HTMLElement, items: SurfaceItem[]): void {
     button.setAttribute("role", "menuitem");
     menu.appendChild(button);
   }
-  applyPortalTheme(menu, anchor.closest<HTMLElement>(".mach-root"));
-  document.body.appendChild(menu);
-  positionAnchoredPortal(menu, anchor);
+  mountPortal(menu, anchor, anchor.closest<HTMLElement>(".mach-root"));
   openActionSurface = menu;
   openActionAnchor = anchor;
+  stopTrackingActionMenu = trackAnchoredPortal(menu, anchor, () => positionAnchoredPortal(menu, anchor), closeActionSurface);
   anchor.setAttribute("aria-expanded", "true");
   document.addEventListener("mousedown", onActionSurfaceOutside, true);
   document.addEventListener("keydown", onActionSurfaceKeyDown, true);
@@ -254,8 +237,7 @@ function showActionDrawer(anchor: HTMLElement, title: string, items: SurfaceItem
   backdrop.addEventListener("mousedown", (event) => {
     if (event.target === backdrop) closeActionSurface(true);
   });
-  applyPortalTheme(backdrop, anchor.closest<HTMLElement>(".mach-root"));
-  document.body.appendChild(backdrop);
+  mountPortal(backdrop, anchor, anchor.closest<HTMLElement>(".mach-root"));
   openActionSurface = backdrop;
   openActionAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");

@@ -40,6 +40,30 @@ export function bindDismissListeners(active: boolean, mouseDown: (event: MouseEv
   bindListeners(document, active, { mousedown: mouseDown, keydown: keyDown }, true);
 }
 
+export function handlePortalMenuKey(event: KeyboardEvent, panel: HTMLElement, close: (restoreFocus: boolean) => void): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(true);
+    return;
+  }
+  if (event.key !== "Tab" && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const buttons = [...panel.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+  if (buttons.length === 0) return;
+  const current = buttons.indexOf(panel.ownerDocument.activeElement as HTMLButtonElement);
+  if (event.key === "Tab") {
+    if ((!event.shiftKey && current === buttons.length - 1) || (event.shiftKey && current <= 0)) {
+      event.preventDefault();
+      buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
+    }
+    return;
+  }
+  event.preventDefault();
+  const delta = event.key === "ArrowDown" ? 1 : -1;
+  buttons[(current + delta + buttons.length) % buttons.length].focus();
+}
+
 /** Keeps portalled overlays visually scoped to their owning grid instance. */
 export function applyPortalTheme(portal: HTMLElement, source: HTMLElement | null): void {
   portal.classList.add("mach-portal");
@@ -54,23 +78,50 @@ export function applyPortalTheme(portal: HTMLElement, source: HTMLElement | null
   portal.style.colorScheme = styles.colorScheme;
 }
 
+const themedPortals = new WeakMap<HTMLElement, Set<HTMLElement>>();
+const portalOwners = new WeakMap<HTMLElement, HTMLElement>();
+
+export function mountThemedPortal(panel: HTMLElement, source: HTMLElement | null, parent: HTMLElement = document.body): void {
+  applyPortalTheme(panel, source);
+  parent.appendChild(panel);
+  if (!source) return;
+  const portals = themedPortals.get(source) ?? new Set<HTMLElement>();
+  portals.add(panel);
+  themedPortals.set(source, portals);
+  portalOwners.set(panel, source);
+}
+
+export function unmountThemedPortal(panel: HTMLElement | null): void {
+  if (!panel) return;
+  const owner = portalOwners.get(panel);
+  if (owner) themedPortals.get(owner)?.delete(panel);
+  portalOwners.delete(panel);
+  panel.remove();
+}
+
+export function syncPortalThemes(source: HTMLElement): void {
+  for (const panel of themedPortals.get(source) ?? []) applyPortalTheme(panel, source);
+}
+
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
 /** Keep interactive overlays in the modal's stacking and focus scope. */
 export function mountPortal(panel: HTMLElement, anchor: Element, source: HTMLElement | null): void {
-  applyPortalTheme(panel, source);
   const modal = '[aria-modal="true"],dialog[open]';
-  (anchor.closest(modal) ?? source?.closest(modal) ?? document.body).appendChild(panel);
+  const parent = anchor.closest<HTMLElement>(modal) ?? source?.closest<HTMLElement>(modal);
+  mountThemedPortal(panel, source, parent ?? undefined);
 }
 
 /** Measure from the fixed containing block's origin, which can be inside a transformed modal. */
-export function positionAnchoredPortal(panel: HTMLElement, anchor: Element, gap = 4, fit = false): void {
+export function positionAnchoredPortal(
+  panel: HTMLElement, anchor: Element | Pick<DOMRectReadOnly, "left" | "top" | "bottom">, gap = 4, fit = false
+): void {
   const style = panel.style;
   style.left = style.top = "0px";
   if (fit) style.maxHeight = "";
-  const rect = anchor.getBoundingClientRect();
+  const rect = "getBoundingClientRect" in anchor ? anchor.getBoundingClientRect() : anchor;
   const size = panel.getBoundingClientRect();
   const below = window.innerHeight - rect.bottom - gap - 8;
   const above = rect.top - gap - 8;

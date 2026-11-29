@@ -13,31 +13,33 @@ export class ColumnSizing {
   private fontFaces: FontFace[] = [];
   fontRevision = 0;
   needsContentMeasure = true;
+  needsHeaderMeasure = true;
 
   constructor(private core: GridCore) {}
 
   updateContentWidths(scope?: RefreshCellsParams): boolean {
     if (this.syncFontMetrics()) {
-      this.needsContentMeasure = true;
+      this.needsContentMeasure = this.needsHeaderMeasure = true;
       scope = undefined;
     }
-    const rows = this.needsContentMeasure ? this.sampleRows() : undefined;
-    const sampleChanged = rows && sampleIntersects(rows, scope);
+    let rows = this.needsContentMeasure ? this.sampleRows() : undefined;
+    const sampleChanged = !!rows && sampleIntersects(rows, scope);
     const columns = scope?.columns && new Set(scope.columns);
     let changed = false;
     for (const column of this.core.columnModel.getOrderedVisible()) {
-      if (column.minWidth != null && (!sampleChanged || (columns && !columns.has(column.id)))) continue;
-      // 所有布局入口共享完整表头下限；数据测宽上限不作用于标题。
-      const minWidth = this.headerWidth(column);
-      changed = column.minWidth !== minWidth || changed;
-      column.minWidth = minWidth;
-      if (isContentSized(column)) {
-        const width = this.measureColumnWidth(column, rows);
+      // 表头工具会独立变化，无需为它重跑正文 formatter。
+      if (this.needsHeaderMeasure || column.minWidth == null) {
+        const minWidth = this.headerWidth(column);
+        changed = column.minWidth !== minWidth || changed;
+        column.minWidth = minWidth;
+      }
+      if (shouldMeasureContent(column, sampleChanged, columns)) {
+        const width = this.measureColumnWidth(column, rows ??= this.sampleRows());
         changed = width !== column.contentWidth || changed;
         column.contentWidth = width;
       }
     }
-    this.needsContentMeasure = false;
+    this.needsContentMeasure = this.needsHeaderMeasure = false;
     if (changed) this.core.columnModel.preserveWidths = false;
     return changed;
   }
@@ -78,7 +80,6 @@ export class ColumnSizing {
       this.textWidth(label) + label.length * 0.15 + 28 +
       (column.sortable ? 20 : 0) + (column.filterable ? 28 : 0) +
       (this.core.gridOptions.columnMenu && !column.hasCheckbox && !def.suppressColumnMenu ? 22 : 0)));
-
   }
 
   measureColumnWidth(column: Column, rows = this.sampleRows()): number {
@@ -96,6 +97,10 @@ export class ColumnSizing {
 function isContentSized(column: Column): boolean {
   const { width, autoWidth } = column.colDef;
   return column.manualWidth == null && width == null && autoWidth !== false && !column.hasCheckbox && !column.isDetailToggle;
+}
+
+function shouldMeasureContent(column: Column, sampleChanged: boolean, columns?: ReadonlySet<string>): boolean {
+  return isContentSized(column) && (column.contentWidth == null || (sampleChanged && (!columns || columns.has(column.id))));
 }
 
 function sampleIntersects(rows: { id: string; rowIndex: number }[], scope?: RefreshCellsParams): boolean {

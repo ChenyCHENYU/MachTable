@@ -97,7 +97,7 @@ export class RowDragController extends RowDragSurface {
     const policy = this.core.gridOptions.rowDragPolicy;
     const intent = !this.core.gridOptions.applyRowDrag || policy?.canDrop ? singleRowDragIntent(scope.node, index => this.core.rowModel.getDisplayedRow(index), node, after ? "after" : "before", scope.guard.revision) : undefined;
     const allowed = policy?.canDrop && intent ? this.attempt("canDrop", () => policy.canDrop!({ node: scope.node, api: this.core.api, targetNode: node, intent }), false) : true;
-    const valid = allowed === true && this.isLoadedRow(node);
+    const valid = node !== scope.node && allowed === true && this.isLoadedRow(node);
     const text = typeof allowed === "string" ? allowed : formatTwo(this.core.getLocaleText("rowDragPosition"), scope.from + 1, this.finalIndex(scope.from, boundary) + 1);
     return { node, intent, boundary, valid, text, position: after ? "after" : "before" };
   }
@@ -108,9 +108,9 @@ export class RowDragController extends RowDragSurface {
     if (!target.valid || !this.current()) return false;
     let index = target.boundary > scope.from ? target.boundary - 1 : target.boundary;
     while (this.core.rowModel.getDisplayedRow(index)?.isDetail) index--;
-    if (scope.from === index) return false;
-    const applied = this.core.gridOptions.applyRowDrag && this.core.rowModel.reorderRowsByDisplayed(scope.from, index);
-    if (this.core.gridOptions.applyRowDrag && !applied) return false;
+    const managed = this.core.gridOptions.applyRowDrag;
+    const applied = managed && scope.from !== index && this.core.rowModel.reorderRowsByDisplayed(scope.from, index);
+    if (managed && !applied) return false;
     this.core.emit("rowDragEnd", { rowNode: scope.node, fromIndex: scope.from, toIndex: target.boundary, targetIndex: applied ? scope.node.rowIndex : this.finalIndex(scope.from, target.boundary), applied, intent: target.intent });
     return true;
   }

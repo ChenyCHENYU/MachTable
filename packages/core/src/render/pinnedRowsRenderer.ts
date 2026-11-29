@@ -64,7 +64,7 @@ export class PinnedRowsRenderer {
     if (this.core.isDisposed() || !this.top || !this.bottom) return;
     this.top.data = top ?? [];
     this.bottom.data = bottom ?? [];
-    this.refresh();
+    this.rebuild();
     this.core.relayout();
   }
 
@@ -73,7 +73,6 @@ export class PinnedRowsRenderer {
     if (this.core.isDisposed() || !side) return;
     side.data = rows ?? [];
     this.rebuildSide(side, position);
-    this.applyLayout();
     this.core.relayout();
   }
 
@@ -139,34 +138,24 @@ export class PinnedRowsRenderer {
   applyLayout(): void {
     if (!this.top || !this.bottom) return;
     const cm = this.core.columnModel;
-    const widths: Record<PaneType, number> = { left: 0, center: 0, right: 0 };
-    const lefts: Record<PaneType, number[]> = { left: [], center: [], right: [] };
-    for (const pane of PANES) {
-      let x = 0;
-      for (const col of cm.getPaneColumns(pane)) {
-        lefts[pane].push(x);
-        x += col.currentWidth;
-      }
-      widths[pane] = x;
-    }
-
     for (const side of [this.top, this.bottom]) {
       const hidden = side.data.length === 0;
-      side.segments.left.classList.toggle("mach-pane--hidden", hidden || widths.left <= 0);
-      side.segments.right.classList.toggle("mach-pane--hidden", hidden || widths.right <= 0);
-      side.segments.left.style.width = `${widths.left}px`;
-      side.segments.right.style.width = `${widths.right}px`;
-      side.segments.center.style.width = `${widths.center}px`;
+      for (const pane of PANES) {
+        const width = cm.paneWidths[pane].totalWidth();
+        const segment = side.segments[pane];
+        if (pane !== "center") segment.classList.toggle("mach-pane--hidden", hidden || width <= 0);
+        segment.style.width = `${width}px`;
+      }
       side.cells.forEach((cellsByPane) => {
-        let globalColOffset = 0;
         for (const pane of PANES) {
           const cols = cm.getPaneColumns(pane);
+          const offsets = cm.paneWidths[pane];
+          const globalColOffset = cm.getPaneOffset(pane);
           cellsByPane[pane].forEach((cell, i) => {
             cell.style.width = `${cols[i].currentWidth}px`;
-            cell.style.left = `${lefts[pane][i]}px`;
+            cell.style.left = `${offsets.offsetAt(i)}px`;
             cell.setAttribute("aria-colindex", String(globalColOffset + i + 1));
           });
-          globalColOffset += cols.length;
         }
       });
     }

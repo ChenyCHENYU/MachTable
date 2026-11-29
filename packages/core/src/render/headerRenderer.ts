@@ -4,7 +4,6 @@ import { ColumnGroup } from "../services/columnGroup";
 import type { PaneType } from "../services/columnModel";
 import { COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
 import { setRendererDestroyer, takeRendererDestroyer } from "./runtimeState";
-import { ColumnViewportIndex } from "../services/columnViewportIndex";
 import { PANES } from "./skeleton";
 
 type HeaderContext = Pick<
@@ -65,7 +64,6 @@ function applyHeaderClass(cell: HTMLElement, headerClass: string | string[] | un
 export class HeaderRenderer {
   private leafCells: HeaderCell[] = [];
   private groupCells: GroupCell[] = [];
-  private columnViewport = new ColumnViewportIndex();
   private centerFirst = 0;
   private centerLastExcl = Number.MAX_SAFE_INTEGER;
 
@@ -131,11 +129,11 @@ export class HeaderRenderer {
   }
 
   private updateColumnWindowState(): void {
-    const columns = this.core.columnModel.getPaneColumns("center");
+    const model = this.core.columnModel;
+    const columns = model.getPaneColumns("center");
     const viewport = this.core.skeleton.bodyViewports.center;
-    this.columnViewport.update(columns);
     const range = columns.length > 20
-      ? this.columnViewport.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
+      ? model.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
       : { first: 0, lastExcl: columns.length };
     this.centerFirst = range.first;
     this.centerLastExcl = range.lastExcl;
@@ -277,42 +275,35 @@ export class HeaderRenderer {
   }
 
   applyLayout(): void {
-    const widths: Record<PaneType, number> = { left: 0, center: 0, right: 0 };
-
+    const model = this.core.columnModel;
     for (const pane of PANES) {
       const rows = this.core.skeleton.headerRows[pane];
-      let x = 0;
-      const leafLefts = new Map<string, number>();
-      for (const column of this.core.columnModel.getPaneColumns(pane)) {
-        leafLefts.set(column.id, x);
-        x += column.currentWidth;
-      }
+      const offsets = model.paneWidths[pane];
+      const paneStart = model.getPaneOffset(pane);
       const perRowHeight = this.core.gridOptions.headerHeight;
       for (const cell of this.leafCells) {
-        if (this.core.columnModel.paneOf(cell.column) !== pane) continue;
-        const left = leafLefts.get(cell.column.id) ?? 0;
+        if (model.paneOf(cell.column) !== pane) continue;
+        const index = model.getFlatIndex(cell.column.id);
         cell.el.style.width = `${cell.column.currentWidth}px`;
-        cell.el.style.left = `${left}px`;
-        cell.el.setAttribute("aria-colindex", String(this.core.columnModel.getFlatIndex(cell.column.id) + 1));
+        cell.el.style.left = `${offsets.offsetAt(index - paneStart)}px`;
+        cell.el.setAttribute("aria-colindex", String(index + 1));
       }
 
       for (const gc of this.groupCells) {
         if (gc.pane !== pane) continue;
-        const leaves = gc.group.getLeafColumns().filter(column => !column.hide && this.core.columnModel.paneOf(column) === pane);
+        const leaves = gc.group.getLeafColumns().filter(column => !column.hide && model.paneOf(column) === pane);
         if (leaves.length === 0) continue;
-        const left = leafLefts.get(leaves[0].id) ?? 0;
-        let width = 0;
-        for (const leaf of leaves) width += leaf.currentWidth;
+        const first = model.getFlatIndex(leaves[0].id) - paneStart;
+        const left = offsets.offsetAt(first);
         gc.el.style.left = `${left}px`;
-        gc.el.style.width = `${width}px`;
+        gc.el.style.width = `${offsets.offsetAt(first + leaves.length) - left}px`;
         gc.el.style.height = `${perRowHeight}px`;
         gc.el.setAttribute("aria-colspan", String(leaves.length));
       }
 
-      for (const row of rows) row.style.width = `${x}px`;
-      widths[pane] = x;
+      for (const row of rows) row.style.width = `${offsets.totalWidth()}px`;
     }
-    this.core.skeleton.setPaneWidths(widths.left, widths.right);
+    this.core.skeleton.setPaneWidths(model.paneWidths.left.totalWidth(), model.paneWidths.right.totalWidth());
   }
 
   private onHeaderKeyDown(e: KeyboardEvent, column: Column): void {
@@ -383,19 +374,13 @@ export class HeaderRenderer {
   private focusHeaderCell(column: Column): void {
     let target = this.leafCells.find((cell) => cell.column.id === column.id);
     if (!target && !column.pinned) {
-      this.scrollColumnIntoView(column);
+      this.core.columnModel.scrollColumnIntoView(column);
       this.updateColumnWindow();
       target = this.leafCells.find((cell) => cell.column.id === column.id);
     }
     if (!target) return;
     for (const cell of this.leafCells) cell.el.tabIndex = cell === target ? 0 : -1;
     target.el.focus({ preventScroll: true });
-  }
-
-  private scrollColumnIntoView(column: Column): void {
-    this.columnViewport.scrollColumnIntoView(
-      this.core.skeleton.bodyViewports.center, this.core.columnModel.getPaneColumns("center"), column
-    );
   }
 
   private canResizeColumn(column: Column): boolean {

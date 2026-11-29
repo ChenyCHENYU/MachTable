@@ -642,9 +642,84 @@ describe("tree data", () => {
     expect(api.hierarchy.isTreeRowLoading("parent")).toBe(false);
     expect(api.rows.getCount()).toBe(2);
     expect(api.rows.getById("child")?.data?.name).toBe("Child");
-    expect(loaded).toHaveBeenCalledTimes(1);
+    expect(loaded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      rowNode: expect.objectContaining({ treeChildrenLoaded: true, treeLoading: false })
+    }));
     await api.hierarchy.loadTreeChildren("parent");
     expect(loadTreeChildren).toHaveBeenCalledTimes(1);
+    api.destroy();
+  });
+
+  it("extends a checked lazy parent to its selectable children before publishing selection", async () => {
+    const observed: string[][] = [];
+    const api = createGrid<Row>(createHost(), {
+      columnDefs: [{ checkboxSelection: true, colId: "sel", selectable: ({ data, rowIndex }) => data?.id !== "blocked" && rowIndex >= 0 }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }, { id: "other", name: "Other" }],
+      treeData: true,
+      rowSelection: "multiple",
+      rowKey: "id",
+      isTreeRowExpandable: ({ data }) => data.hasChildren === true,
+      loadTreeChildren: async () => [{ id: "eligible", name: "Child" }, { id: "blocked", name: "Blocked" }],
+      onSelectionChanged: (event) => {
+        const child = event.api.rows.getById("eligible");
+        expect(child ? [child.rowIndex, child.selected] : null).toEqual(child ? [1, true] : null);
+        observed.push(event.selectedNodes.map(({ id }) => id));
+      }
+    });
+
+    api.selection.setById("p");
+    api.selection.setById("other", true, false);
+    api.hierarchy.setRowExpanded("p", true);
+    await api.hierarchy.loadTreeChildren("p");
+    expect(api.selection.getIds().sort()).toEqual(["eligible", "other", "p"]);
+    expect(observed).toEqual([["p"], ["p", "other"], ["p", "eligible", "other"]]);
+    api.destroy();
+  });
+
+  it.each([true, false])("honors current parent selection and cascade setting (%s) on lazy completion", async (cascade) => {
+    let resolveChildren!: (children: Row[]) => void;
+    const host = createHost();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name" }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }],
+      treeData: true,
+      rowSelection: "multiple",
+      autoCheckedChildren: cascade,
+      rowKey: "id",
+      loadTreeChildren: () => new Promise((resolve) => { resolveChildren = resolve; })
+    });
+    api.selection.setById("p");
+    const request = api.hierarchy.loadTreeChildren("p");
+    await Promise.resolve();
+    if (cascade) api.selection.setById("p", false);
+    resolveChildren([{ id: "child", name: "Child" }]);
+    await request;
+    expect(api.selection.getIds()).toEqual(cascade ? [] : ["p"]);
+    api.destroy();
+  });
+
+  it("ignores a superseded lazy response and keeps loaded child selection by stable ID", async () => {
+    let settleStale!: (children: Row[]) => void;
+    const loadTreeChildren = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { settleStale = resolve; }))
+      .mockResolvedValueOnce([{ id: "child", name: "Child" }])
+      .mockResolvedValueOnce([{ id: "child", name: "Updated" }, { id: "new", name: "New" }]);
+    const api = createGrid<Row>(createHost(), {
+      columnDefs: [{ field: "name" }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }],
+      treeData: true,
+      rowSelection: "multiple",
+      rowKey: "id",
+      loadTreeChildren
+    });
+    api.selection.setById("p");
+    const stale = api.hierarchy.loadTreeChildren("p");
+    await Promise.resolve();
+    await api.hierarchy.loadTreeChildren("p", { force: true });
+    settleStale([{ id: "stale", name: "Stale" }]);
+    await expect(stale).resolves.toEqual([]);
+    expect(api.selection.getIds()).toEqual(["p", "child"]);
+    await api.hierarchy.loadTreeChildren("p", { force: true });
+    expect(api.selection.getRows().map(({ name }) => name)).toEqual(["Updated"]);
     api.destroy();
   });
 

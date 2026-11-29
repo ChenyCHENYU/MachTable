@@ -42,23 +42,6 @@ export class PaginationBar {
     this.navigation = [first, prev, next, last];
     this.barEl.append(this.totalEl, first, prev, this.pageEl, next, last);
 
-    if (this.core.gridOptions.paginationShowSizeSelector) {
-      this.sizeControl = createSelectControl({
-        ariaLabel: "page size",
-        options: [],
-        classNames: {
-          root: "mach-pagination-size-control",
-          native: "mach-pagination-size"
-        },
-        themeSource: this.core.skeleton.root,
-        onChange: (value) => {
-          const size = Number(value);
-          if (!Number.isNaN(size)) this.core.rowModel.setPageSize(size);
-        }
-      });
-      this.barEl.appendChild(this.sizeControl.el);
-    }
-
     this.core.skeleton.root.appendChild(this.barEl);
     this.offs.push(
       this.core.eventBus.on("modelUpdated", () => this.refresh()),
@@ -105,13 +88,22 @@ export class PaginationBar {
   }
 
   private buildSizeOptions(): void {
-    if (!this.sizeControl) return;
-    const options = this.core.gridOptions.paginationPageSizeOptions;
-    const current = this.core.gridOptions.paginationPageSize;
-    if (!options.includes(current)) {
-      options.push(current);
-      options.sort((a, b) => a - b);
+    const { paginationPageSizeOptions, paginationPageSize: current, paginationShowSizeSelector } = this.core.gridOptions;
+    if (!paginationShowSizeSelector) {
+      this.sizeControl?.destroy();
+      this.sizeControl = null;
+      return;
     }
+    if (!this.sizeControl) {
+      this.sizeControl = createSelectControl({
+        ariaLabel: "page size", options: [], themeSource: this.core.skeleton.root,
+        classNames: { root: "mach-pagination-size-control", native: "mach-pagination-size" },
+        onChange: (value) => this.core.rowModel.setPageSize(Number(value))
+      });
+      this.barEl?.insertBefore(this.sizeControl.el, this.jumpInput?.parentElement ?? null);
+    }
+    const options = paginationPageSizeOptions.includes(current) ? paginationPageSizeOptions
+      : [...paginationPageSizeOptions, current].sort((a, b) => a - b);
     this.sizeControl.setOptions(
       options.map((size) => ({ value: String(size), label: formatText(this.core.getLocaleText("perPage"), size) })),
       String(current)
@@ -120,9 +112,8 @@ export class PaginationBar {
 
   rebuild(): void {
     if (!this.barEl) return;
-    if (this.core.gridOptions.paginationShowSizeSelector) {
-      this.buildSizeOptions();
-    }
+    if (this.totalEl) this.totalEl.hidden = !this.core.gridOptions.paginationShowTotal;
+    this.buildSizeOptions();
     this.refresh();
   }
 
@@ -159,6 +150,7 @@ export class PaginationBar {
     const sizeControl = this.sizeControl;
     if (sizeControl && Number(sizeControl.native.value) !== this.core.gridOptions.paginationPageSize) {
       sizeControl.setValue(String(this.core.gridOptions.paginationPageSize));
+      if (!sizeControl.native.value) this.buildSizeOptions();
     }
   }
 

@@ -86,8 +86,9 @@ export class SelectionService {
     this.restoreSelection(this.core.gridOptions.rowSelection === "none" ? [] : this.getSelectedIds());
   }
 
-  onRowsRebuilt(preserveIds: boolean): void {
+  onRowsRebuilt(preserveIds: boolean, lazyParent?: RowNode<any>, inheritSelection = false): boolean {
     const model = this.core.rowModel;
+    const before = lazyParent && new Set(this.selectedIds);
     if (!preserveIds) {
       this.selectedIds.clear();
       this.anchorId = null;
@@ -97,10 +98,13 @@ export class SelectionService {
       }
       if (this.anchorId != null && !model.getNodeById(this.anchorId)) this.anchorId = null;
     }
-    // The projection assigns row indexes after rebuilding. Keep stable-ID
-    // selection here and evaluate row eligibility on explicit selection.
-    this.recomputeTriState(null);
+    const policy = lazyParent ? this.findSelectableColumn() ?? null : null;
+    if (inheritSelection && lazyParent && this.selectedIds.has(lazyParent.id)) {
+      this.applySelectionChanges([{ node: lazyParent, selected: true }], policy);
+    }
+    this.recomputeTriState(policy);
     for (const node of model.getAllNodes()) node.selected = this.selectedIds.has(node.id);
+    return !!before && this.hasSelectionChanged(before);
   }
 
   getGroupSelectionState(groupNode: RowNode<any>): { all: boolean; some: boolean } {
@@ -172,8 +176,9 @@ export class SelectionService {
   private countSelection(rows: readonly RowNode<any>[], displayed: boolean) {
     let selectable = 0;
     let selected = 0;
+    const policy = this.findSelectableColumn() ?? null;
     for (const row of rows) {
-      if ((displayed && (row.isDetail || row.isGroup)) || !this.isSelectable(row)) continue;
+      if ((displayed && (row.isDetail || row.isGroup)) || !this.isSelectable(row, policy)) continue;
       selectable++;
       if (this.selectedIds.has(row.id)) selected++;
     }
@@ -202,12 +207,10 @@ export class SelectionService {
     }
   }
 
-  private changedSelectionIds(before: ReadonlySet<string>): Set<string> {
-    const changed = new Set(before);
-    for (const id of this.selectedIds) {
-      if (!changed.delete(id)) changed.add(id);
-    }
-    return changed;
+  private hasSelectionChanged(before: ReadonlySet<string>): boolean {
+    if (before.size !== this.selectedIds.size) return true;
+    for (const id of before) if (!this.selectedIds.has(id)) return true;
+    return false;
   }
 
   private synchronizeNodeSelection(previousIndeterminate: ReadonlySet<string>): number[] {
@@ -237,23 +240,25 @@ export class SelectionService {
     const prevIndeterminate = new Set(this.indeterminateIds);
 
     this.recomputeTriState(policy);
-    const changedIds = this.changedSelectionIds(before);
     const refreshIndexes = this.synchronizeNodeSelection(prevIndeterminate);
-    if (changedIds.size > 0) {
+    if (this.hasSelectionChanged(before)) {
       this.core.bodyRenderer.refreshRows(refreshIndexes);
-      this.core.headerRenderer.refreshSelectAllCheckbox();
-      const selectedNodes = this.getSelectedNodes();
-      this.core.emit("selectionChanged", {
-        selectedNodes,
-        selectedRows: this.getSelectedRows(selectedNodes)
-      });
+      this.publishSelection();
     }
+  }
+
+  publishSelection(changed = true): void {
+    this.core.headerRenderer.refreshSelectAllCheckbox();
+    if (!changed) return;
+    const selectedNodes = this.getSelectedNodes();
+    this.core.emit("selectionChanged", { selectedNodes, selectedRows: this.getSelectedRows(selectedNodes) });
   }
 
   private recomputeTriState(policy: Column | null): void {
     this.indeterminateIds.clear();
     const model = this.core.rowModel;
-    if (this.core.gridOptions.rowSelection !== "multiple" || !model.isTree || this.selectedIds.size === 0) return;
+    if (this.core.gridOptions.rowSelection !== "multiple" || !this.core.gridOptions.autoCheckedChildren ||
+      !model.isTree || this.selectedIds.size === 0) return;
 
     const evaluate = (id: string): { all: boolean; some: boolean } => {
       const node = policy && model.getNodeById(id);
