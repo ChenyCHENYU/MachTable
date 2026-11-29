@@ -22,30 +22,36 @@ export interface ResolvedGridFeatures<TData = any> {
   issues: GridFeatureIssue[];
 }
 
-function normalizedKeys(values: readonly string[] | undefined): string[] {
-  return [...new Set((values ?? []).map((value) => value.trim()).filter(Boolean))];
-}
-
-export function normalizeFeatureRequirements(
+function normalizeFeatureRequirements(
   values: readonly (string | GridFeatureRequirement)[] | undefined
 ): GridFeatureRequirement[] {
-  const byKey = new Map<string, GridFeatureRequirement>();
+  const seen = new Set<string>();
+  const requirements: GridFeatureRequirement[] = [];
   for (const value of values ?? []) {
     const key = (typeof value === "string" ? value : value?.key ?? "").trim();
-    if (!key || byKey.has(key)) continue;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     const version = typeof value === "object" ? value.version?.trim() : undefined;
-    byKey.set(key, { key, ...(version ? { version } : {}) });
+    requirements.push(version ? { key, version } : { key });
   }
-  return [...byKey.values()];
+  return requirements;
+}
+
+interface FeatureEntry<TData> {
+  key: string;
+  feature: GridFeature<TData>;
+  requires: GridFeatureRequirement[];
+  /** Undefined before the dependency walk; false for rejected features. */
+  ready?: boolean | "visiting";
 }
 
 /**
  * Validates and dependency-orders per-grid features before any setup side effect runs.
  * Invalid features are isolated instead of leaving a partially initialised extension graph.
  */
-export function resolveGridFeatures<TData>(input: readonly GridFeature<TData>[]): ResolvedGridFeatures<TData> {
+export function planGridFeatures<TData>(input: readonly GridFeature<TData>[]): { entries: FeatureEntry<TData>[]; issues: GridFeatureIssue[] } {
   const issues: GridFeatureIssue[] = [];
-  const byKey = new Map<string, GridFeature<TData>>();
+  const byKey = new Map<string, FeatureEntry<TData>>();
   for (const feature of input) {
     const key = typeof feature?.key === "string" ? feature.key.trim() : "";
     if (!key) {
@@ -56,34 +62,54 @@ export function resolveGridFeatures<TData>(input: readonly GridFeature<TData>[])
       issues.push({ code: "DUPLICATE_FEATURE", feature: key, message: `Duplicate GridFeature key: ${key}` });
       continue;
     }
-    byKey.set(key, feature);
+    byKey.set(key, { key, feature, requires: normalizeFeatureRequirements(feature.requires) });
   }
 
-  const invalid = new Set<string>();
-  for (const [key, feature] of byKey) {
-    for (const requirement of normalizeFeatureRequirements(feature.requires)) {
-      const dependency = byKey.get(requirement.key);
-      if (!dependency) {
-        invalid.add(key);
-        issues.push({
-          code: "MISSING_FEATURE_DEPENDENCY",
-          feature: key,
-          dependency: requirement.key,
-          message: `GridFeature "${key}" requires missing feature "${requirement.key}"`
-        });
-      } else if (!satisfiesVersionRange(dependency.version, requirement.version)) {
-        invalid.add(key);
-        issues.push({
-          code: "UNSUPPORTED_FEATURE_VERSION",
-          feature: key,
-          dependency: requirement.key,
-          message: `GridFeature "${key}" requires "${requirement.key}" ${requirement.version}, received ${dependency.version ?? "unversioned"}`
-        });
-      }
+  validateDependencies(byKey, issues);
+  const entries: FeatureEntry<TData>[] = [];
+  const visit = (entry: FeatureEntry<TData>): boolean => {
+    const { key, ready } = entry;
+    if (ready === "visiting") {
+      issues.push({ code: "FEATURE_CYCLE", feature: key, message: `GridFeature dependency cycle includes "${key}"` });
+      return false;
     }
-    for (const conflict of normalizedKeys(feature.conflicts)) {
+    if (ready !== undefined) return ready;
+    entry.ready = "visiting";
+    let valid = true;
+    for (const dependency of entry.requires) {
+      // validateDependencies already rejected features with missing dependencies.
+      if (!visit(byKey.get(dependency.key)!)) valid = false;
+    }
+    if (valid) entries.push(entry);
+    return entry.ready = valid;
+  };
+
+  for (const entry of byKey.values()) visit(entry);
+  return { entries, issues };
+}
+
+function validateDependencies<TData>(
+  byKey: ReadonlyMap<string, FeatureEntry<TData>>, issues: GridFeatureIssue[]
+): void {
+  for (const entry of byKey.values()) {
+    const { key, feature, requires } = entry;
+    const previousIssueCount = issues.length;
+    for (const requirement of requires) {
+      const dependency = byKey.get(requirement.key)?.feature;
+      if (dependency && satisfiesVersionRange(dependency.version, requirement.version)) continue;
+      const description = dependency
+        ? `"${requirement.key}" ${requirement.version}, received ${dependency.version ?? "unversioned"}`
+        : `missing feature "${requirement.key}"`;
+      issues.push({
+        code: dependency ? "UNSUPPORTED_FEATURE_VERSION" : "MISSING_FEATURE_DEPENDENCY",
+        feature: key,
+        dependency: requirement.key,
+        message: `GridFeature "${key}" requires ${description}`
+      });
+    }
+    for (const value of feature.conflicts ?? []) {
+      const conflict = value.trim();
       if (!byKey.has(conflict)) continue;
-      invalid.add(key);
       issues.push({
         code: "FEATURE_CONFLICT",
         feature: key,
@@ -92,35 +118,11 @@ export function resolveGridFeatures<TData>(input: readonly GridFeature<TData>[])
       });
       break;
     }
+    if (issues.length !== previousIssueCount) entry.ready = false;
   }
+}
 
-  const ordered: GridFeature<TData>[] = [];
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const visit = (key: string): boolean => {
-    if (visited.has(key)) return !invalid.has(key);
-    if (visiting.has(key)) {
-      invalid.add(key);
-      issues.push({ code: "FEATURE_CYCLE", feature: key, message: `GridFeature dependency cycle includes "${key}"` });
-      return false;
-    }
-    const feature = byKey.get(key);
-    if (!feature || invalid.has(key)) return false;
-    visiting.add(key);
-    let valid = true;
-    for (const dependency of normalizeFeatureRequirements(feature.requires)) {
-      if (!visit(dependency.key)) valid = false;
-    }
-    visiting.delete(key);
-    visited.add(key);
-    if (!valid) {
-      invalid.add(key);
-      return false;
-    }
-    ordered.push(feature);
-    return true;
-  };
-
-  for (const key of byKey.keys()) visit(key);
-  return { features: ordered.filter((feature) => !invalid.has(feature.key.trim())), issues };
+export function resolveGridFeatures<TData>(input: readonly GridFeature<TData>[]): ResolvedGridFeatures<TData> {
+  const { entries, issues } = planGridFeatures(input);
+  return { features: entries.map(({ feature }) => feature), issues };
 }

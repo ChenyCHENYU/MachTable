@@ -146,24 +146,11 @@ export const LOCALE_EN: MachTableLocale = {
   rowDragRejected: "This destination is unavailable"
 };
 
-const MATCH_LOCALE_KEYS: Record<string, MachTableLocaleKey> = {
-  contains: "matchContains",
-  notContains: "matchNotContains",
-  equals: "matchEquals",
-  notEquals: "matchNotEquals",
-  startsWith: "matchStartsWith",
-  endsWith: "matchEndsWith",
-  blank: "matchBlank",
-  notBlank: "matchNotBlank",
-  lessThan: "matchLessThan",
-  lessThanOrEqual: "matchLessThanOrEqual",
-  greaterThan: "matchGreaterThan",
-  greaterThanOrEqual: "matchGreaterThanOrEqual",
-  inRange: "matchInRange"
-};
-
 export function matchLocaleKey(match: string): MachTableLocaleKey {
-  return MATCH_LOCALE_KEYS[match] ?? ("matchEquals");
+  const first = match.charAt(0);
+  if (first !== first.toLowerCase()) return "matchEquals";
+  const key = `match${first.toUpperCase()}${match.slice(1)}` as MachTableLocaleKey;
+  return Object.prototype.hasOwnProperty.call(DEFAULT_LOCALE, key) ? key : "matchEquals";
 }
 
 export function formatText(template: string, n: number | string): string {

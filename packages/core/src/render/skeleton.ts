@@ -163,7 +163,7 @@ export class GridSkeleton {
     if (this.resizeRaf || this.core.isDisposed()) return;
     this.resizeRaf = requestAnimationFrame(() => {
       this.resizeRaf = 0;
-      this.core.relayout();
+      this.core.relayout("viewport");
     });
   };
 

@@ -43,10 +43,11 @@ function mergeCellRequests(
 
 const UPDATE_FLAGS = ["columns", "header", "pool", "data", "layout", "pinned", "summary", "overlays"] as const;
 
-function mergeRequests(current: GridUpdateRequest, next: GridUpdateRequest): GridUpdateRequest {
-  const merged: GridUpdateRequest = { cells: mergeCellRequests(current.cells, next.cells) };
-  for (const key of UPDATE_FLAGS) merged[key] = current[key] === true || next[key] === true;
-  return merged;
+function mergeRequests(current: GridUpdateRequest, next: GridUpdateRequest): void {
+  current.cells = mergeCellRequests(current.cells, next.cells);
+  for (const key of UPDATE_FLAGS) {
+    if (next[key]) current[key] = true;
+  }
 }
 
 /** Coalesces explicit API batches while preserving synchronous behavior outside a batch. */
@@ -75,8 +76,12 @@ export class GridUpdateScheduler {
   schedule(request: GridUpdateRequest): void {
     if (this.schedulerDisposed) return;
     this.totalUpdateRequests++;
-    if (this.scheduledRequest) this.totalCoalescedRequests++;
-    this.scheduledRequest = mergeRequests(this.scheduledRequest ?? {}, request);
+    if (this.scheduledRequest) {
+      this.totalCoalescedRequests++;
+      mergeRequests(this.scheduledRequest, request);
+    } else {
+      this.scheduledRequest = { ...request };
+    }
     if (this.updateBatchDepth === 0) this.flush();
   }
 

@@ -1,7 +1,7 @@
 import type { SelectEditorOption, SelectEditorParams } from "../types/colDef";
 import type { ICellEditor } from "../types/params";
 import { createSelectControl } from "../lib/selectControl";
-import type { Column } from "./column";
+import { columnLabel, type Column } from "./column";
 import { el } from "../lib/dom";
 
 function baseInput(type: string, value: any): HTMLInputElement {
@@ -49,7 +49,7 @@ export function createEditor(column: Column, value: any, keyPress?: string | nul
   if (name === "select") {
     const options = selectOptions(def.cellEditorParams);
     const control = createSelectControl({
-      ariaLabel: def.headerName ?? def.field ?? column.id,
+      ariaLabel: columnLabel(column),
       options: options.map((item) => ({
         value: String(item.value),
         label: item.label,

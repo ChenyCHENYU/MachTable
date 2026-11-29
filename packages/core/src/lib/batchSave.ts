@@ -30,12 +30,15 @@ export function createSaveSnapshot<TData>(
 
 function normalizeIssue<T extends SaveChangeIssue>(issue: T, submittedIds: ReadonlySet<string>): T | null {
   const rowId = typeof issue?.rowId === "string" ? issue.rowId : "";
-  if (!submittedIds.has(rowId) || typeof issue.message !== "string" || !issue.message.trim()) return null;
+  if (!submittedIds.has(rowId)) return null;
+  const message = typeof issue.message === "string" && issue.message.trim();
+  if (!message) return null;
+  const code = typeof issue.code === "string" && issue.code.trim();
   return {
     ...issue,
     rowId,
-    message: issue.message.trim(),
-    ...(typeof issue.code === "string" && issue.code.trim() ? { code: issue.code.trim() } : {}),
+    message,
+    ...(code ? { code } : {}),
     ...(Array.isArray(issue.colIds)
       ? { colIds: [...new Set(issue.colIds.filter((id): id is string => typeof id === "string" && id.length > 0))] }
       : {})
@@ -44,14 +47,17 @@ function normalizeIssue<T extends SaveChangeIssue>(issue: T, submittedIds: Reado
 
 function uniqueIssues<T extends SaveChangeIssue>(
   input: readonly T[] | undefined,
-  submittedIds: ReadonlySet<string>
+  submittedIds: ReadonlySet<string>,
+  blocked: Set<string>
 ): T[] {
-  const byRow = new Map<string, T>();
+  const issues: T[] = [];
   for (const issue of input ?? []) {
     const normalized = normalizeIssue(issue, submittedIds);
-    if (normalized && !byRow.has(normalized.rowId)) byRow.set(normalized.rowId, normalized);
+    if (!normalized || blocked.has(normalized.rowId)) continue;
+    blocked.add(normalized.rowId);
+    issues.push(normalized);
   }
-  return [...byRow.values()];
+  return issues;
 }
 
 export function normalizeBatchSaveResult<TData>(
@@ -59,14 +65,13 @@ export function normalizeBatchSaveResult<TData>(
   response: void | SaveChangesResult<TData>
 ): GridBatchSaveResult<TData> {
   const submittedIds = new Set(submitted.map((change) => change.rowId));
-  const conflicts = uniqueIssues<SaveChangeConflict<TData>>(response?.conflicts, submittedIds);
-  const conflictIds = new Set(conflicts.map((conflict) => conflict.rowId));
-  const failures = uniqueIssues(response?.failures, submittedIds)
-    .filter((failure) => !conflictIds.has(failure.rowId));
-  const blocked = new Set([...failures, ...conflicts].map((issue) => issue.rowId));
+  // The first valid issue per row wins, with conflicts taking priority over failures.
+  const blocked = new Set<string>();
+  const conflicts = uniqueIssues<SaveChangeConflict<TData>>(response?.conflicts, submittedIds, blocked);
+  const failures = uniqueIssues(response?.failures, submittedIds, blocked);
   const explicitlySaved = response?.savedRowIds == null
     ? null
-    : new Set(response.savedRowIds.map(String).filter((id) => submittedIds.has(id)));
+    : new Set(response.savedRowIds.map(String).filter(id => submittedIds.has(id)));
   const saved = submitted.filter((change) =>
     !blocked.has(change.rowId) && (explicitlySaved == null || explicitlySaved.has(change.rowId))
   );

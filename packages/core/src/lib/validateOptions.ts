@@ -21,9 +21,6 @@ const SPECIALISED_OPTIONS = new Set(["enableColumnResize", "pagination", "rowKey
 type ReportIssue = (code: GridValidationCode, option: string, message: string) => void;
 
 function editDistance(a: string, b: string): number {
-  if (a === b) return 0;
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
   const distances = Array.from({ length: b.length + 1 }, (_, index) => index);
   for (let row = 1; row <= a.length; row++) {
     let diagonal = distances[0];
@@ -77,11 +74,8 @@ function validateBlockDatasource(source: Record<string, unknown>, report: Report
   if (typeof source.getRowHeight === "function") {
     report("OPTION_CONFLICT", "getRowHeight", "Block rows require fixed rowHeight");
   }
-  if (source.masterDetail === true) {
-    report("OPTION_CONFLICT", "masterDetail", "Block rows do not support masterDetail");
-  }
-  if (source.treeData === true) {
-    report("OPTION_CONFLICT", "treeData", "Block rows do not support treeData");
+  for (const option of ["masterDetail", "treeData"]) {
+    if (source[option] === true) report("OPTION_CONFLICT", option, `Block rows do not support ${option}`);
   }
   if (source.rowKey == null) {
     report("MISSING_STABLE_ROW_ID", "rowKey", "Block rows require a stable rowKey");

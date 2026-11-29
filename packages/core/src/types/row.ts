@@ -17,3 +17,10 @@ export interface RowNode<TData = any> {
   treeChildrenLoaded?: boolean;
   treeLoadError?: unknown;
 }
+
+/** Group and expanded detail rows are structural. Callers may also exclude unloaded records. */
+export function isDataRow<TData>(
+  node: RowNode<TData> | null | undefined
+): node is RowNode<TData> & { isDetail?: false; isGroup?: false } {
+  return node != null && !node.isDetail && !node.isGroup;
+}

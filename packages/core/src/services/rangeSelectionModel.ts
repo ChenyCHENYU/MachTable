@@ -1,3 +1,5 @@
+import { clamp } from "../lib/dom";
+
 export interface GridPoint {
   row: number;
   colIdx: number;
@@ -74,12 +76,13 @@ export class RangeSelectionModel {
       this.rangeValueCache = null;
       return null;
     }
-    this.rangeValueCache = {
-      r1: Math.max(0, Math.min(this.rangeAnchorCell.row, this.rangeEndCell.row, rowCount - 1)),
-      r2: Math.max(0, Math.min(Math.max(this.rangeAnchorCell.row, this.rangeEndCell.row), rowCount - 1)),
-      c1: Math.max(0, Math.min(this.rangeAnchorCell.colIdx, this.rangeEndCell.colIdx, colCount - 1)),
-      c2: Math.max(0, Math.min(Math.max(this.rangeAnchorCell.colIdx, this.rangeEndCell.colIdx), colCount - 1))
+    const anchor = this.rangeAnchorCell;
+    const end = this.rangeEndCell;
+    const firstRow = clamp(anchor.row, 0, rowCount - 1), lastRow = clamp(end.row, 0, rowCount - 1);
+    const firstCol = clamp(anchor.colIdx, 0, colCount - 1), lastCol = clamp(end.colIdx, 0, colCount - 1);
+    return this.rangeValueCache = {
+      r1: Math.min(firstRow, lastRow), r2: Math.max(firstRow, lastRow),
+      c1: Math.min(firstCol, lastCol), c2: Math.max(firstCol, lastCol)
     };
-    return this.rangeValueCache;
   }
 }

@@ -30,12 +30,10 @@ export function sanitizeGridOptionPatch<TData>(
 ): Partial<GridOptions<TData>> {
   const output: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
-    if (EVENT_OPTION_KEYS.has(key)) {
-      if (value == null || typeof value === "function") output[key] = value;
-      continue;
-    }
-    if (!hasOwnOption(GRID_OPTION_KINDS, key) || !matchesGridOptionValue(key as GridOptionKey, value)) continue;
-    output[key] = value;
+    const matches = EVENT_OPTION_KEYS.has(key)
+      ? value == null || typeof value === "function"
+      : hasOwnOption(GRID_OPTION_KINDS, key) && matchesGridOptionValue(key as GridOptionKey, value);
+    if (matches) output[key] = value;
   }
   return output;
 }

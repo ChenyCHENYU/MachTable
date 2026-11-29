@@ -1,6 +1,6 @@
 import type { GridCore } from "../core/gridCore";
 import type { GridApi } from "../types/api";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { InputChange, InputError, InputRowResult, ValidatedInputRow } from "../services/inputService";
 import type { ImportValueContext } from "./importData";
 import { parseColumnValue } from "./columnValues";
@@ -30,7 +30,7 @@ export function attachImportContext(api: GridApi, core: GridCore<any>): void {
     pasteRows: limit => {
       const targets: RowNode[] = [];
       for (const node of core.rowModel.getDisplayedRows()) {
-        if (!node.isGroup && !node.isDetail) targets.push(node);
+        if (isDataRow(node)) targets.push(node);
         if (targets.length >= limit) break;
       }
       return targets;

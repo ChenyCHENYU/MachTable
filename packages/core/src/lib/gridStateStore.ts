@@ -27,7 +27,7 @@ export interface ManagedGridStateStore extends GridStateStore {
   storageKey(key: string): string;
 }
 
-function currentStorage(): GridStateStorage | null {
+export function currentStorage(): GridStateStorage | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
@@ -35,7 +35,7 @@ function currentStorage(): GridStateStorage | null {
   }
 }
 
-function storageBytes(value: string): number {
+export function storageBytes(value: string): number {
   return typeof TextEncoder === "undefined" ? value.length * 2 : new TextEncoder().encode(value).byteLength;
 }
 

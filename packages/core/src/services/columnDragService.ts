@@ -1,5 +1,5 @@
 import type { GridCore } from "../core/gridCore";
-import type { Column } from "./column";
+import { columnLabel, type Column } from "./column";
 import { mountThemedPortal, unmountThemedPortal, bindListeners, clamp, el } from "../lib/dom";
 
 const DRAG_THRESHOLD = 6;
@@ -75,7 +75,7 @@ export class ColumnDragService {
     this.suppressClick = true;
     const indicator = el("div", "mach-drop-indicator");
     const ghost = el("div", "mach-column-drag-ghost");
-    ghost.textContent = pending.column.colDef.headerName ?? pending.column.colDef.field ?? pending.column.id;
+    ghost.textContent = columnLabel(pending.column);
     ghost.ariaHidden = "true";
     mountThemedPortal(ghost, this.core.skeleton.root);
     cellEl.parentElement.appendChild(indicator);

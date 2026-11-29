@@ -3,7 +3,7 @@ import type { RowNode } from "../types/row";
 import type { Column } from "../services/column";
 import type { CellClassParams, CellRendererParams } from "../types/params";
 import type { CellRendererFn } from "../types/colDef";
-import { getCellRuntimeState, peekCellRuntimeState } from "./runtimeState";
+import { getCellRuntimeState, peekCellRuntimeState, readCellRendererOwner, setCellRendererOwner, takeRendererDestroyer } from "./runtimeState";
 import { el } from "../lib/dom";
 
 type ErrorContext = Pick<GridCore<any>, "reportError">;
@@ -30,15 +30,11 @@ export function defaultFormat(value: any): string {
 
 export function cleanupCellContent(core: ErrorContext, cell: HTMLElement): void {
   const state = peekCellRuntimeState(cell);
-  if (!state) return;
-  if (state.flashTimer) clearTimeout(state.flashTimer);
-  state.flashTimer = undefined;
-  const destroy = state.destroy;
-  state.destroy = undefined;
-  state.refresh = undefined;
-  state.rendererDefinition = undefined;
-  state.rendererRowId = undefined;
-  state.rendererColumnId = undefined;
+  if (state?.flashTimer) {
+    clearTimeout(state.flashTimer);
+    state.flashTimer = undefined;
+  }
+  const destroy = takeRendererDestroyer(cell);
   if (!destroy) return;
   try {
     destroy();
@@ -78,16 +74,16 @@ function tryRefreshRenderer(
   renderer: unknown,
   params: CellRendererParams
 ): boolean {
-  const state = peekCellRuntimeState(cell);
+  const owner = readCellRendererOwner(cell);
   if (
-    !state?.refresh ||
-    state.rendererDefinition !== renderer ||
-    state.rendererRowId !== node.id ||
-    state.rendererColumnId !== column.id
+    !owner?.refresh ||
+    owner.definition !== renderer ||
+    owner.rowId !== node.id ||
+    owner.colId !== column.id
   ) return false;
   try {
     cell.querySelector(":scope > .mach-cell-edit-trigger")?.remove();
-    return state.refresh(params) !== false;
+    return owner.refresh(params) !== false;
   } catch (error) {
     core.reportError(error, "cellRenderer.refresh", { colId: column.id, rowId: node.id });
     return false;
@@ -120,17 +116,14 @@ export function formatCellValueWith(core: CellValueContext, node: RowNode<any>, 
 
 export function applyCellStyle(core: CellValueContext, cell: HTMLElement, node: RowNode<any>, column: Column): void {
   const rule = column.colDef.cellStyle;
-  const state = getCellRuntimeState(cell);
-  const prevKeys = state.styleKeys;
-  if (prevKeys) {
-    for (const key of prevKeys) {
+  const state = peekCellRuntimeState(cell);
+  if (state?.styleKeys) {
+    for (const key of state.styleKeys) {
       Reflect.set(cell.style, key, "");
     }
-  }
-  if (!rule) {
     state.styleKeys = undefined;
-    return;
   }
+  if (!rule) return;
   let styles: Partial<CSSStyleDeclaration> | null | undefined;
   if (typeof rule === "function") {
     const value = core.readCellValue(node, column);
@@ -143,15 +136,12 @@ export function applyCellStyle(core: CellValueContext, cell: HTMLElement, node: 
   } else {
     styles = rule;
   }
-  if (!styles) {
-    state.styleKeys = undefined;
-    return;
-  }
+  if (!styles) return;
   const keys = Object.keys(styles);
   for (const key of keys) {
     Reflect.set(cell.style, key, Reflect.get(styles, key));
   }
-  state.styleKeys = keys;
+  getCellRuntimeState(cell).styleKeys = keys;
 }
 
 /** Keep a shrinkable text item across refreshes; rich renderers retain ownership of their DOM. */
@@ -202,14 +192,10 @@ export function renderCellContent(core: CellRenderContext, cell: HTMLElement, no
   } else if (out && typeof out === "object" && out.el instanceof HTMLElement) {
     const result = out;
     cell.replaceChildren(result.el);
-    const state = getCellRuntimeState(cell);
-    state.destroy = result.destroy;
-    if (result.refresh) {
-      state.refresh = (next) => result.refresh!(next);
-      state.rendererDefinition = renderer;
-      state.rendererRowId = node.id;
-      state.rendererColumnId = column.id;
-    }
+    setCellRendererOwner(cell, {
+      destroy: result.destroy, refresh: result.refresh && (next => result.refresh!(next)),
+      definition: renderer, rowId: node.id, colId: column.id
+    });
   } else {
     cell.textContent = "";
   }

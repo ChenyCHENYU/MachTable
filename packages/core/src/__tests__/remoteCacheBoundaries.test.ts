@@ -73,6 +73,19 @@ describe("remote cache operation boundaries", () => {
     expect(cache.snapshot().cachedBlockCount).toBe(1);
   });
 
+  it("evicts the oldest unretained block after a cached read renews its recency", async () => {
+    const evicted = vi.fn();
+    const cache = new RemoteBlockCache<number>(2, evicted);
+    const load = (index: number) => cache.load(index, async () => ({ rows: [index] }));
+    await load(0);
+    await load(1);
+    expect(cache.peek(0)?.rows).toEqual([0]);
+    await load(2);
+    expect(evicted).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ rows: [1] }));
+    expect(cache.has(0)).toBe(true);
+    expect(cache.has(2)).toBe(true);
+  });
+
   it.each(["cell", "row"])("retains rendered blocks, focus and an active %s draft while other requests churn", async (mode) => {
     const { core, api } = grid();
     await tick();

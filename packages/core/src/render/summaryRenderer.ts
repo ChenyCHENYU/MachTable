@@ -2,6 +2,7 @@ import type { GridCore } from "../core/gridCore";
 import type { PaneType } from "../services/columnModel";
 import { el } from "../lib/dom";
 import { formatText } from "../lib/locale";
+import { isDataRow } from "../types/row";
 import { PANES } from "./skeleton";
 
 type SummaryContext = Pick<
@@ -42,7 +43,7 @@ export class SummaryRenderer {
     if (!show) return;
 
     const method = this.core.gridOptions.summaryMethod;
-    const masterRows = recalculate ? this.core.rowModel.getDisplayedRows().filter((n) => !n.isDetail && !n.isGroup) : null;
+    const masterRows = recalculate ? this.core.rowModel.getDisplayedRows().filter(isDataRow) : null;
 
     for (const pane of PANES) {
       const cols = this.core.columnModel.getPaneColumns(pane);

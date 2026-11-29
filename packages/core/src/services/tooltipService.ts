@@ -1,4 +1,5 @@
 import type { GridCore } from "../core/gridCore";
+import { isDataRow } from "../types/row";
 import type { Column } from "./column";
 import type { TooltipParams } from "../types/params";
 import { mountPortal, unmountThemedPortal, bindListeners, el, positionAnchoredPortal } from "../lib/dom";
@@ -57,7 +58,7 @@ export class TooltipService {
     if (Number.isNaN(index)) return null;
     const node = this.core.rowModel.getDisplayedRow(index);
     const column = colId ? this.core.columnModel.getColumn(colId) : undefined;
-    if (!node || !column || node.isDetail || node.isGroup) return null;
+    if (!column || !isDataRow(node)) return null;
     return { node, column, index };
   }
 

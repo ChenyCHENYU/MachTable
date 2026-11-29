@@ -2,6 +2,12 @@ import { normalizePositive } from "../lib/optionValues";
 import type { ColDef, FilterType, PinnedDirection } from "../types/colDef";
 import type { ColumnGroup } from "./columnGroup";
 
+/** Keep the visible label, editor label, measuring and exports on the same fallback. */
+export function columnLabel(column: Column): string {
+  const { headerName, field } = column.colDef;
+  return headerName ?? field ?? column.id;
+}
+
 export class Column<TData = any> {
   readonly id: string;
   readonly colDef: ColDef<TData>;

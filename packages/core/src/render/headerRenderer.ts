@@ -1,8 +1,8 @@
 import type { GridCore } from "../core/gridCore";
-import type { Column } from "../services/column";
+import { columnLabel, type Column } from "../services/column";
 import { ColumnGroup } from "../services/columnGroup";
 import type { PaneType } from "../services/columnModel";
-import { COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
+import { clamp, COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
 import { setRendererDestroyer, takeRendererDestroyer } from "./runtimeState";
 import { PANES } from "./skeleton";
 
@@ -207,12 +207,12 @@ export class HeaderRenderer {
       label.classList.add("mach-header-label--custom");
       label.appendChild(output.el);
       setRendererDestroyer(cellEl, output.destroy);
-    } else label.textContent = typeof output === "string" ? output : colDef.headerName ?? colDef.field ?? column.id;
+    } else label.textContent = typeof output === "string" ? output : columnLabel(column);
     cellEl.appendChild(label);
   }
 
   private toolLabel(column: Column, key: "columnFilter" | "columnFilterActive" | "columnSettings"): string {
-    const label = column.colDef.headerName ?? column.colDef.field ?? column.id;
+    const label = columnLabel(column);
     return `${label} · ${this.core.getLocaleText(key)}`;
   }
 
@@ -341,8 +341,9 @@ export class HeaderRenderer {
     const pane = this.core.columnModel.paneOf(column);
     const siblings = this.core.columnModel.getPaneColumns(pane);
     const from = siblings.indexOf(column);
+    if (from < 0) return true;
     const offset = event.key === "ArrowRight" ? 1 : -1;
-    const to = Math.max(0, Math.min(siblings.length - 1, from + offset));
+    const to = clamp(from + offset, 0, siblings.length - 1);
     if (to !== from) this.core.moveColumn(column.id, to);
     return true;
   }
@@ -356,7 +357,7 @@ export class HeaderRenderer {
     const current = columns.indexOf(column);
     if (current < 0) return true;
     const offset = event.key === "ArrowRight" ? 1 : -1;
-    const next = Math.max(0, Math.min(columns.length - 1, current + offset));
+    const next = clamp(current + offset, 0, columns.length - 1);
     this.focusHeaderCell(columns[next]);
     return true;
   }

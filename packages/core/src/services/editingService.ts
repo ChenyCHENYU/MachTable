@@ -1,7 +1,7 @@
 import { iconSvg, CHECK_ICON_PATH, CLOSE_ICON_PATH } from "../lib/actionIcons";
 import type { GridCore } from "../core/gridCore";
 import type { Column } from "./column";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { ICellEditor } from "../types/params";
 import { createEditor } from "./editors";
 import { cleanupCellContent, createCellValueParams } from "../render/cellContent";
@@ -108,7 +108,7 @@ export class EditingService {
   }
 
   isEditable(node: RowNode<any>, column: Column): boolean {
-    if (node.isDetail || node.isGroup || node.data == null) return false;
+    if (!isDataRow(node) || node.data == null) return false;
     const editable = column.colDef.editable;
     if (!editable) return false;
     if (typeof editable === "function") {
@@ -198,7 +198,7 @@ export class EditingService {
   startRow(rowIndex: number, preferredColId?: string): boolean {
     if (this.cellEditing || this.rowEditing) return false;
     const node = this.core.rowModel.getDisplayedRow(rowIndex);
-    if (!node || node.data == null || node.isDetail || node.isGroup) return false;
+    if (!isDataRow(node) || node.data == null) return false;
 
     this.core.cancelPendingInput();
     const drafts = new Map<string, RowDraft>();

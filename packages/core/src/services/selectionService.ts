@@ -1,5 +1,5 @@
 import type { GridCore } from "../core/gridCore";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { Column } from "./column";
 
 type SelectionContext = Pick<
@@ -15,6 +15,8 @@ type SelectionContext = Pick<
   | "rowModel"
 >;
 type SelectionChange = { node: RowNode<any>; selected: boolean; clearOthers?: boolean };
+
+const enum SubtreeSelection { Empty = 0, Unselected = 1, Selected = 2, Mixed = 3 }
 
 /** @internal Consumers receive selection records and facade methods only. */
 export class SelectionService {
@@ -34,7 +36,7 @@ export class SelectionService {
 
   isSelectable(node: RowNode<any>, policy?: Column | null): boolean {
     if (node.loading) return false;
-    if (node.isGroup || node.isDetail) return true;
+    if (!isDataRow(node)) return true;
     const column = policy === undefined ? this.findSelectableColumn() : policy;
     const check = column?.colDef.selectable;
     if (!column || !check) return true;
@@ -77,7 +79,7 @@ export class SelectionService {
     const policy = this.findSelectableColumn() ?? null;
     const changes = this.core.rowModel
       .getAllNodes()
-      .filter((node) => requested.has(node.id) && !node.isDetail && !node.isGroup && this.isSelectable(node, policy))
+      .filter((node) => requested.has(node.id) && isDataRow(node) && this.isSelectable(node, policy))
       .map((node) => ({ node, selected: true }));
     this.applySelection(changes, true);
   }
@@ -136,7 +138,7 @@ export class SelectionService {
     const changes = [];
     for (let index = start; index <= end; index++) {
       const row = this.core.rowModel.getDisplayedRow(index);
-      if (row && !row.isDetail && !row.isGroup) {
+      if (isDataRow(row)) {
         changes.push({ node: row, selected: true });
       }
     }
@@ -158,7 +160,7 @@ export class SelectionService {
     const mode = this.core.gridOptions.rowSelection;
     if (mode === "none") return;
     const candidates = filteredOnly ? this.core.rowModel.getDisplayedRows() : this.core.rowModel.getAllNodes();
-    this.applySelection(candidates.filter(node => !node.isDetail && !node.isGroup).map(node => ({ node, selected: true })));
+    this.applySelection(candidates.filter(isDataRow).map(node => ({ node, selected: true })));
   }
 
   deselectAll(): void {
@@ -178,7 +180,7 @@ export class SelectionService {
     let selected = 0;
     const policy = this.findSelectableColumn() ?? null;
     for (const row of rows) {
-      if ((displayed && (row.isDetail || row.isGroup)) || !this.isSelectable(row, policy)) continue;
+      if ((displayed && !isDataRow(row)) || !this.isSelectable(row, policy)) continue;
       selectable++;
       if (this.selectedIds.has(row.id)) selected++;
     }
@@ -260,28 +262,23 @@ export class SelectionService {
     if (this.core.gridOptions.rowSelection !== "multiple" || !this.core.gridOptions.autoCheckedChildren ||
       !model.isTree || this.selectedIds.size === 0) return;
 
-    const evaluate = (id: string): { all: boolean; some: boolean } => {
+    const evaluate = (id: string): SubtreeSelection => {
       const node = policy && model.getNodeById(id);
       const selectable = !node || this.isSelectable(node, policy);
-      let all = true;
-      let some = false;
-      for (const childId of model.getChildrenIds(id)) {
-        const state = evaluate(childId);
-        all &&= state.all;
-        some ||= state.some;
-      }
+      // OR combines the selected and unselected descendants without allocating per row.
+      let state = SubtreeSelection.Empty;
+      for (const childId of model.getChildrenIds(id)) state |= evaluate(childId);
       // With no eligible descendants, the row has its own selection state.
-      if (all && !some) {
-        if (!selectable) this.selectedIds.delete(id);
-        const selected = this.selectedIds.has(id);
-        return { all: selected || !selectable, some: selected };
+      if (state === SubtreeSelection.Empty) {
+        if (!selectable) { this.selectedIds.delete(id); return SubtreeSelection.Empty; }
+        return this.selectedIds.has(id) ? SubtreeSelection.Selected : SubtreeSelection.Unselected;
       }
-      if (selectable && all) this.selectedIds.add(id);
+      if (selectable && state === SubtreeSelection.Selected) this.selectedIds.add(id);
       else {
         this.selectedIds.delete(id);
-        if (selectable && some) this.indeterminateIds.add(id);
+        if (selectable && state === SubtreeSelection.Mixed) this.indeterminateIds.add(id);
       }
-      return { all, some };
+      return state;
     };
 
     for (const root of model.getRootNodes()) evaluate(root.id);

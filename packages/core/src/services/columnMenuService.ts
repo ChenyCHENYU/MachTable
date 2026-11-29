@@ -1,5 +1,5 @@
 import type { GridCore } from "../core/gridCore";
-import type { Column } from "./column";
+import { columnLabel, type Column } from "./column";
 import { el, textButton } from "../lib/dom";
 import { openAnchoredDialog } from "../lib/anchoredDialog";
 import type { MachTableLocaleKey } from "../lib/locale";
@@ -69,7 +69,7 @@ export class ColumnMenuService {
 
     const title = el("div", "mach-column-panel-title");
     title.textContent = column
-      ? column.colDef.headerName ?? column.colDef.field ?? column.id
+      ? columnLabel(column)
       : this.core.getLocaleText("columnSettings");
     panel.appendChild(title);
 
@@ -155,7 +155,7 @@ export class ColumnMenuService {
     const columns = this.core.columnModel.getColumns().filter((candidate) => {
       if (candidate.isDetailToggle) return false;
       if (!workbench || !this.searchText) return true;
-      const label = candidate.colDef.headerName ?? candidate.colDef.field ?? candidate.id;
+      const label = columnLabel(candidate);
       return `${label} ${candidate.id}`.toLocaleLowerCase().includes(this.searchText);
     });
     for (const col of columns) {
@@ -170,7 +170,7 @@ export class ColumnMenuService {
         this.rebuildListStates();
       });
       const text = el("span", "mach-column-workbench-name");
-      text.textContent = col.colDef.headerName ?? col.colDef.field ?? col.id;
+      text.textContent = columnLabel(col);
       text.title = `${text.textContent} (${col.id})`;
       label.append(checkbox, text);
       row.appendChild(label);

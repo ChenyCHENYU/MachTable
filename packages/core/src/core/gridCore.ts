@@ -39,7 +39,7 @@ import { ResourceScope } from "../lib/resourceScope";
 import { isPromise } from "../lib/abortable";
 import { validateColumnDefs } from "../lib/validateDefs";
 import { validateGridOptions } from "../lib/validateOptions";
-import { normalizeFeatureRequirements, resolveGridFeatures } from "../lib/featureManifest";
+import { planGridFeatures } from "../lib/featureManifest";
 import { toTsv, parseTsv, writeClipboard } from "../lib/clipboard";
 import { DEFAULT_LOCALE, type MachTableLocale, type MachTableLocaleKey } from "../lib/locale";
 import { version as packageVersion } from "../../package.json";
@@ -48,7 +48,7 @@ import type { GridApi, GridDiagnosticError, GridDiagnostics, RefreshCellsParams 
 import type { GridFeature, GridFeatureContext, GridOptions, GridStateStore } from "../types/options";
 import type { GridState, GridStateInput } from "../types/state";
 import { isValueColumn, type Column } from "../services/column";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { GridErrorCode, GridEventMap, GridEventType } from "../types/events";
 import type {
   CellEditorFactory,
@@ -107,7 +107,6 @@ export class GridCore<TData = any> {
   private disposedState = false;
   private autoIdCounter = 0;
   private readyRafId = 0;
-  private readySettled = false;
   private readonly readyPromise: Promise<GridApi<TData>>;
   private readonly resolveReady: (api: GridApi<TData>) => void;
   private resources = new ResourceScope((error) => console.error("[mach-table] resource cleanup error", error));
@@ -202,7 +201,7 @@ export class GridCore<TData = any> {
       this.readyRafId = requestAnimationFrame(() => {
         this.readyRafId = 0;
         if (!this.disposedState) this.emit("gridReady", {});
-        this.settleReady();
+        this.resolveReady(this.api);
       });
     } catch (error) {
       if (this.api) this.reportError(error, "grid.constructor");
@@ -234,12 +233,6 @@ export class GridCore<TData = any> {
     return this.readyPromise;
   }
 
-  private settleReady(): void {
-    if (this.readySettled) return;
-    this.readySettled = true;
-    this.resolveReady(this.api);
-  }
-
   resolveCellRenderer(name: string): CellRendererFn | undefined {
     return this.gridOptions.components?.cellRenderers?.[name] ?? BUILTIN_CELL_RENDERERS[name];
   }
@@ -248,17 +241,12 @@ export class GridCore<TData = any> {
     return this.gridOptions.components?.cellEditors?.[name];
   }
 
-  private inactiveFeatureDependency(feature: GridFeature<TData>): string | undefined {
-    return normalizeFeatureRequirements(feature.requires)
-      .map((dependency) => dependency.key)
-      .find((dependency) => !this.activeFeatures.has(dependency));
-  }
-
   setFeatures(features: readonly GridFeature<TData>[] | null | undefined): void {
     const generation = this.featureGeneration + 1;
+    const isCurrent = () => !this.disposedState && this.featureGeneration === generation;
     this.destroyFeatures();
-    if (this.disposedState || this.featureGeneration !== generation) return;
-    const resolved = resolveGridFeatures(features ?? []);
+    if (!isCurrent()) return;
+    const resolved = planGridFeatures(features ?? []);
     for (const issue of resolved.issues) {
       this.reportError(new Error(issue.message), "feature.manifest", {
         code: issue.code,
@@ -267,10 +255,9 @@ export class GridCore<TData = any> {
       });
     }
 
-    for (const feature of resolved.features) {
-      if (this.disposedState || this.featureGeneration !== generation) return;
-      const key = feature.key.trim();
-      const inactiveDependency = this.inactiveFeatureDependency(feature);
+    for (const { key, feature, requires } of resolved.entries) {
+      if (!isCurrent()) return;
+      const inactiveDependency = requires.find((dependency) => !this.activeFeatures.has(dependency.key))?.key;
       if (inactiveDependency) {
         this.reportError(
           new Error(`GridFeature "${key}" dependency "${inactiveDependency}" did not initialise`),
@@ -306,7 +293,7 @@ export class GridCore<TData = any> {
       try {
         const cleanup = feature.setup(context);
         if (typeof cleanup === "function") manage(cleanup);
-        if (this.disposedState || this.featureGeneration !== generation) {
+        if (!isCurrent()) {
           this.releaseFeature(key, { feature, scope });
           return;
         }
@@ -430,7 +417,7 @@ export class GridCore<TData = any> {
       const node = this.rowModel.getDisplayedRow(r);
       rows.push(
         cols.map((col) => {
-          if (!node || node.isDetail || node.isGroup) return "";
+          if (!isDataRow(node)) return "";
           return serializeColumnValue(this, node, col, "clipboard");
         })
       );
@@ -472,7 +459,7 @@ export class GridCore<TData = any> {
     const changes: InputChange[] = [];
     for (let r = range.r1; r <= range.r2; r++) {
       const node = this.rowModel.getDisplayedRow(r);
-      if (!node || node.isDetail || node.isGroup) continue;
+      if (!isDataRow(node)) continue;
       for (let c = range.c1; c <= range.c2; c++) {
         const column = flat[c];
         if (!column || !isValueColumn(column) || column.colDef.rowDrag) continue;
@@ -495,51 +482,30 @@ export class GridCore<TData = any> {
     if (this.disposedState) return;
     const grid = parseTsv(text);
     if (grid.length === 0) return;
-    const flat = this.columnModel.getOrderedVisible();
+    // Every pasted row has the same eligible column order. Skip structural columns once.
+    const columns = this.columnModel.getOrderedVisible().slice(startColIdx)
+      .filter(column => isValueColumn(column) && !column.colDef.rowDrag);
     const rowCount = this.rowModel.getDisplayedRowCount();
     const changes: InputChange[] = [];
-    let r = startRow;
-    for (const line of grid) {
-      const row = this.nextPasteRow(r, rowCount);
-      if (!row) break;
-      this.pasteLine(row.node, line, flat, startColIdx, changes);
-      r = row.index + 1;
+    let line = 0;
+    for (let index = startRow; index < rowCount && line < grid.length; index++) {
+      const node = this.rowModel.getDisplayedRow(index);
+      if (isDataRow(node)) this.pasteLine(node, grid[line++], columns, changes);
     }
     this.applyInputChanges(changes);
-  }
-
-  private nextPasteRow(start: number, rowCount: number): { index: number; node: RowNode<TData> } | null {
-    for (let index = start; index < rowCount; index++) {
-      const node = this.rowModel.getDisplayedRow(index);
-      if (node && !node.isDetail && !node.isGroup) return { index, node };
-    }
-    return null;
-  }
-
-  private nextPasteColumn(columns: readonly Column[], start: number): number {
-    let index = start;
-    while (index < columns.length) {
-      const column = columns[index];
-      if (isValueColumn(column) && !column.colDef.rowDrag) break;
-      index++;
-    }
-    return index;
   }
 
   private pasteLine(
     node: RowNode<TData>,
     line: readonly string[],
     columns: readonly Column[],
-    startColIdx: number,
     changes: InputChange[]
   ): void {
-    let columnIndex = startColIdx;
     const rowStart = changes.length;
-    for (const token of line) {
-      columnIndex = this.nextPasteColumn(columns, columnIndex);
-      if (columnIndex >= columns.length) return;
-      const column = columns[columnIndex];
-      if (!this.editingService.isEditable(node, column)) { columnIndex++; continue; }
+    const length = Math.min(columns.length, line.length);
+    for (let index = 0; index < length; index++) {
+      const column = columns[index], token = line[index];
+      if (!this.editingService.isEditable(node, column)) continue;
       const oldValue = this.readCellValue(node, column);
       try {
         const newValue = column.colDef.valueParser ? parseColumnValue(this, node, column, token, "clipboard", oldValue)
@@ -551,7 +517,6 @@ export class GridCore<TData = any> {
         this.reportError(error, "validate", { rowId: node.id, colId: column.id });
         return;
       }
-      columnIndex++;
     }
   }
 
@@ -973,9 +938,10 @@ export class GridCore<TData = any> {
     this.emit("displayedColumnsChanged", {});
   }
 
-  relayout(mode: "full" | "columns" | "content" | "resize" = "full", scope?: RefreshCellsParams): boolean {
+  relayout(mode: "full" | "columns" | "content" | "resize" | "viewport" = "full", scope?: RefreshCellsParams): boolean {
     if (this.disposedState) return false;
-    const full = mode === "full";
+    const viewportOnly = mode === "viewport";
+    const full = viewportOnly || mode === "full";
     const startedAt = full ? this.performanceMonitor.start() : undefined;
     if (full) this.refreshAriaState();
     const contentWidthChanged = mode !== "resize" && this.columnSizing.updateContentWidths(scope);
@@ -984,7 +950,7 @@ export class GridCore<TData = any> {
     if (!full || widthsChanged) this.bodyRenderer.invalidateAllRowHeights();
     if (full) this.skeleton.root.setAttribute("aria-colcount", String(this.columnModel.getOrderedVisible().length));
     this.headerRenderer.applyLayout();
-    if (full) this.bodyRenderer.relayout();
+    if (full) this.bodyRenderer.relayout(viewportOnly);
     else {
       this.bodyRenderer.applyContainerSizes();
       this.bodyRenderer.applyCellLayout();
@@ -1027,7 +993,7 @@ export class GridCore<TData = any> {
     if (this.readyRafId) cancelAnimationFrame(this.readyRafId);
     this.readyRafId = 0;
     if (this.api) {
-      this.settleReady();
+      this.resolveReady(this.api);
       try { this.emit("gridDestroyed", {}); } catch (error) { console.error("[mach-table] grid destroy event", error); }
     }
     this.resources.dispose();

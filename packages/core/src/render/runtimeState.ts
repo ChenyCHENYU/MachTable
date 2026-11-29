@@ -1,16 +1,19 @@
 /** Runtime-only DOM state kept out of public elements and their string keys. */
 export interface CellRuntimeState {
-  destroy?: () => void;
-  refresh?: (params: import("../types/params").CellRendererParams) => boolean | void;
-  rendererDefinition?: unknown;
-  rendererRowId?: string;
-  rendererColumnId?: string;
   flashTimer?: number;
   styleKeys?: string[];
 }
 
+interface CellRendererOwner {
+  destroy?: () => void;
+  refresh?: (params: import("../types/params").CellRendererParams) => boolean | void;
+  definition: unknown;
+  rowId: string;
+  colId: string;
+}
+
 const cellStates = new WeakMap<HTMLElement, CellRuntimeState>();
-const rendererDestroyers = new WeakMap<HTMLElement, () => void>();
+const rendererOwners = new WeakMap<HTMLElement, CellRendererOwner | (() => void)>();
 
 export function getCellRuntimeState(element: HTMLElement): CellRuntimeState {
   let state = cellStates.get(element);
@@ -25,14 +28,23 @@ export function peekCellRuntimeState(element: HTMLElement): CellRuntimeState | u
   return cellStates.get(element);
 }
 
-/** Detail rows and header cells own disjoint DOM elements. */
+export function readCellRendererOwner(element: HTMLElement): CellRendererOwner | undefined {
+  const owner = rendererOwners.get(element);
+  return typeof owner === "object" ? owner : undefined;
+}
+
+export function setCellRendererOwner(element: HTMLElement, owner: CellRendererOwner): void {
+  rendererOwners.set(element, owner);
+}
+
+/** Detail rows, header components and data cells own disjoint DOM elements. */
 export function setRendererDestroyer(element: HTMLElement, destroy: (() => void) | undefined): void {
-  if (destroy) rendererDestroyers.set(element, destroy);
-  else rendererDestroyers.delete(element);
+  if (destroy) rendererOwners.set(element, destroy);
+  else rendererOwners.delete(element);
 }
 
 export function takeRendererDestroyer(element: HTMLElement): (() => void) | undefined {
-  const destroy = rendererDestroyers.get(element);
-  rendererDestroyers.delete(element);
-  return destroy;
+  const owner = rendererOwners.get(element);
+  rendererOwners.delete(element);
+  return typeof owner === "function" ? owner : owner?.destroy;
 }

@@ -6,10 +6,6 @@ export interface RemoteBlockResult<TData> {
   lastRow?: number;
 }
 
-interface RemoteBlockEntry<TData> extends RemoteBlockResult<TData> {
-  touchedAt: number;
-}
-
 type BlockLoader<TData> = (signal: AbortSignal) => Promise<RemoteBlockResult<TData>>;
 
 interface InflightBlock<TData> {
@@ -18,7 +14,7 @@ interface InflightBlock<TData> {
   consumers: number;
   loader: BlockLoader<TData>;
   priority: number;
-  state: "queued" | "active";
+  started: boolean;
   resolve: (result: RemoteBlockResult<TData>) => void;
   reject: (reason: unknown) => void;
 }
@@ -34,10 +30,8 @@ function normalizeBlockLimit(value: number): number {
 /** Request-deduplicating LRU cache used by the random-access datasource row model. */
 /** @internal Grid and server stores own their cache instances; public snapshots are plain records. */
 export class RemoteBlockCache<TData> {
-  private blocks = new Map<number, RemoteBlockEntry<TData>>();
+  private blocks = new Map<number, RemoteBlockResult<TData>>();
   private inflight = new Map<number, InflightBlock<TData>>();
-  private clock = 0;
-  private cacheGenerationId = 0;
   private cacheHits = 0;
   private cacheMisses = 0;
   private totalEvictions = 0;
@@ -72,7 +66,9 @@ export class RemoteBlockCache<TData> {
   peek(blockIndex: number): RemoteBlockResult<TData> | undefined {
     const entry = this.blocks.get(blockIndex);
     if (!entry) return undefined;
-    entry.touchedAt = ++this.clock;
+    // Map order doubles as the LRU list.
+    this.blocks.delete(blockIndex);
+    this.blocks.set(blockIndex, entry);
     return entry;
   }
 
@@ -94,8 +90,7 @@ export class RemoteBlockCache<TData> {
     const pending = this.inflight.get(blockIndex);
     if (pending) {
       this.inflight.delete(blockIndex);
-      pending.controller.abort();
-      if (pending.state === "queued") pending.reject(abortError(pending.controller.signal));
+      this.abortEntry(pending);
     }
     const block = this.blocks.get(blockIndex);
     if (block) {
@@ -137,7 +132,7 @@ export class RemoteBlockCache<TData> {
       consumers: 0,
       loader,
       priority,
-      state: "queued",
+      started: false,
       resolve: resolveRequest,
       reject: rejectRequest
     };
@@ -148,15 +143,13 @@ export class RemoteBlockCache<TData> {
   }
 
   purge(): void {
-    this.cacheGenerationId++;
     this.retainedBlocks.clear();
-    for (const request of this.inflight.values()) {
-      request.controller.abort();
-      if (request.state === "queued") request.reject(abortError(request.controller.signal));
-    }
-    this.inflight.clear();
-    for (const [index, block] of this.blocks) this.onEvict?.(index, block);
-    this.blocks.clear();
+    const inflight = this.inflight;
+    const blocks = this.blocks;
+    this.inflight = new Map();
+    this.blocks = new Map();
+    for (const request of inflight.values()) this.abortEntry(request);
+    for (const [index, block] of blocks) this.onEvict?.(index, block);
   }
 
   snapshot(): RemoteBlockCacheSnapshot {
@@ -164,7 +157,7 @@ export class RemoteBlockCache<TData> {
     let activeRequestCount = 0;
     for (const block of this.blocks.values()) cachedRowCount += block.rows.length;
     for (const request of this.inflight.values()) {
-      if (request.state === "active") activeRequestCount++;
+      if (request.started) activeRequestCount++;
     }
     return {
       cachedBlockCount: this.blocks.size,
@@ -183,7 +176,7 @@ export class RemoteBlockCache<TData> {
       let selectedIndex: number | undefined;
       let selected: InflightBlock<TData> | undefined;
       for (const [blockIndex, entry] of this.inflight) {
-        if (entry.state !== "queued" || entry.controller.signal.aborted) continue;
+        if (entry.started || entry.controller.signal.aborted) continue;
         if (!selected || entry.priority > selected.priority) {
           selectedIndex = blockIndex;
           selected = entry;
@@ -195,16 +188,11 @@ export class RemoteBlockCache<TData> {
   }
 
   private startEntry(blockIndex: number, entry: InflightBlock<TData>): void {
-    entry.state = "active";
+    entry.started = true;
     this.activeRequests++;
-    const generation = this.cacheGenerationId;
     void this.runLoader(entry).then((result) => {
-      if (generation === this.cacheGenerationId && !entry.controller.signal.aborted) {
-        this.blocks.set(blockIndex, {
-          rows: result.rows,
-          ...(result.lastRow == null ? {} : { lastRow: result.lastRow }),
-          touchedAt: ++this.clock
-        });
+      if (this.inflight.get(blockIndex) === entry && !entry.controller.signal.aborted) {
+        this.blocks.set(blockIndex, { rows: result.rows, lastRow: result.lastRow });
         this.evictOverflow();
       }
       entry.resolve(result);
@@ -231,42 +219,44 @@ export class RemoteBlockCache<TData> {
     entry.consumers++;
     return new Promise((resolve, reject) => {
       let settled = false;
-      const finish = (callback: () => void) => {
-        if (settled) return;
+      const finish = () => {
+        if (settled) return false;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
-        entry.consumers = Math.max(0, entry.consumers - 1);
-        callback();
+        entry.consumers--;
+        return true;
       };
-      const onAbort = () => finish(() => {
+      const onAbort = () => {
+        if (!finish()) return;
         if (entry.consumers === 0 && this.inflight.get(blockIndex) === entry) {
           this.inflight.delete(blockIndex);
-          entry.controller.abort(signal?.reason);
-          if (entry.state === "queued") entry.reject(abortError(entry.controller.signal));
+          this.abortEntry(entry, signal?.reason);
         }
         reject(abortError(signal!));
-      });
+      };
       signal?.addEventListener("abort", onAbort, { once: true });
       void entry.promise.then(
-        (result) => finish(() => resolve(result)),
-        (reason) => finish(() => reject(
-          reason instanceof Error ? reason : new Error(String(reason ?? "Block request failed"))
-        ))
+        (result) => { if (finish()) resolve(result); },
+        (reason) => {
+          if (finish()) reject(reason instanceof Error ? reason : new Error(String(reason ?? "Block request failed")));
+        }
       );
     });
+  }
+
+  private abortEntry(entry: InflightBlock<TData>, reason?: unknown): void {
+    entry.controller.abort(reason);
+    if (!entry.started) entry.reject(abortError(entry.controller.signal));
   }
 
   private evictOverflow(): void {
     const limit = Math.max(this.maxBlocks, this.retainedBlocks.size + 1);
     while (this.blocks.size > limit) {
       let oldestIndex = -1;
-      let oldestTime = Number.POSITIVE_INFINITY;
-      for (const [index, entry] of this.blocks) {
+      for (const index of this.blocks.keys()) {
         if (this.retainedBlocks.has(index)) continue;
-        if (entry.touchedAt < oldestTime) {
-          oldestIndex = index;
-          oldestTime = entry.touchedAt;
-        }
+        oldestIndex = index;
+        break;
       }
       if (oldestIndex < 0) return;
       const evicted = this.blocks.get(oldestIndex);

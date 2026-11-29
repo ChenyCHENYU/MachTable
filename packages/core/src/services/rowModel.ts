@@ -1,7 +1,7 @@
 import type { GridCore } from "../core/gridCore";
 import { hasContextualAutoHeight } from "./column";
 import { createAbortError } from "../lib/abortable";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { FilterModel } from "../types/colDef";
 import type { AdvancedFilterModel } from "../types/advancedFilter";
 import type { RowTransaction } from "../types/api";
@@ -11,6 +11,7 @@ import { aggregateItems, createAggResolver } from "../lib/aggregate";
 import { buildRowGroups, migrateGroupExpansion } from "../lib/rowGrouping";
 import { captureProjectionValues, projectionFields, projectionFieldsChanged } from "../lib/projectionDependencies";
 import { defaultComparator } from "../lib/compare";
+import { clamp } from "../lib/dom";
 import { normalizeAdvancedFilterModel, normalizeFilterModel } from "../lib/advancedFilter";
 import {
   RemoteBlockCache,
@@ -182,7 +183,7 @@ export class RowModel<TData = any> {
       );
       return this.loadRandomBlock(0, signal);
     }
-    return this.loadBlock(0, undefined, signal);
+    return this.loadBlock(0, signal);
   }
 
   private setInfiniteLoading(v: boolean): void {
@@ -190,12 +191,10 @@ export class RowModel<TData = any> {
     this.core.skeleton.setInfiniteLoading(v, this.core.getLocaleText("loading"));
   }
 
-  private loadBlock(start: number, end?: number, externalSignal?: AbortSignal): Promise<void> {
+  private loadBlock(start: number, externalSignal?: AbortSignal): Promise<void> {
     if (!this.isInfinite || this.infiniteRequested) return Promise.resolve();
     if (this.infiniteLastRow != null && start >= this.infiniteLastRow) return Promise.resolve();
-    const blockSize = this.core.gridOptions.blockSize;
-    const stop = end ?? start + blockSize;
-    if (stop <= start) return Promise.resolve();
+    const stop = this.blockEnd(start);
     const seq = ++this.infiniteSeq;
     const controller = new AbortController();
     const abortFromExternal = () => controller.abort(externalSignal?.reason);
@@ -279,9 +278,7 @@ export class RowModel<TData = any> {
     const seq = this.infiniteSeq;
     const start = blockIndex * blockSize;
     if (start >= this.resolveBlockRowCount()) return Promise.resolve();
-    const stop = this.infiniteLastRow == null
-      ? start + blockSize
-      : Math.min(this.infiniteLastRow, start + blockSize);
+    const stop = this.blockEnd(start);
     const request = this.blockCache.load(
       blockIndex,
       (signal) => this.requestDatasourceRange(start, stop, signal),
@@ -500,12 +497,12 @@ export class RowModel<TData = any> {
     const loaded = this.loadedRowNodes.length;
     if (this.infiniteLastRow != null && loaded >= this.infiniteLastRow) return;
     const buffer = this.core.gridOptions.infiniteBufferRows;
-    if (lastVisibleIndex + buffer < loaded && lastVisibleIndex < loaded) return;
-    const blockSize = this.core.gridOptions.blockSize;
-    const stop = this.infiniteLastRow == null
-      ? loaded + blockSize
-      : Math.min(this.infiniteLastRow, loaded + blockSize);
-    void this.loadBlock(loaded, stop);
+    if (lastVisibleIndex + buffer < loaded) return;
+    void this.loadBlock(loaded);
+  }
+
+  private blockEnd(start: number): number {
+    return Math.min(this.infiniteLastRow ?? Infinity, start + this.core.gridOptions.blockSize);
   }
 
   private prefetchVisibleBlocks(lastVisibleIndex: number): void {
@@ -691,7 +688,7 @@ export class RowModel<TData = any> {
     }
     if (this.core.gridOptions.defaultExpandAll) {
       for (const node of next) {
-        if (this.getChildrenCount(node.id) > 0) this.expandedIds.add(node.id);
+        if (this.hasChildren(node.id)) this.expandedIds.add(node.id);
       }
     }
 
@@ -703,12 +700,8 @@ export class RowModel<TData = any> {
     return this.childIds.get(id) ?? [];
   }
 
-  getChildrenCount(id: string): number {
-    return this.childIds.get(id)?.length ?? 0;
-  }
-
   hasChildren(id: string): boolean {
-    return this.getChildrenCount(id) > 0;
+    return this.childIds.has(id);
   }
 
   isTreeRowLoading(id: string): boolean {
@@ -1155,7 +1148,7 @@ export class RowModel<TData = any> {
     let sequence = 0;
     rows.forEach((node, index) => {
       node.rowIndex = index;
-      if (!node.isDetail && !node.isGroup) this.rowSequence.set(node, ++sequence);
+      if (isDataRow(node)) this.rowSequence.set(node, ++sequence);
     });
     this.pipelineRows = rows;
     this.applyPagination();
@@ -1167,9 +1160,10 @@ export class RowModel<TData = any> {
   }
 
   private refreshInfinitePipeline(startedAt: number): void {
+    const block = this.isBlockDatasource;
     this.loadedRowNodes.forEach((node, index) => {
-      if (!this.isBlockDatasource) node.rowIndex = index;
-      this.rowSequence.set(node, this.isBlockDatasource ? node.rowIndex + 1 : index + 1);
+      if (!block) node.rowIndex = index;
+      this.rowSequence.set(node, node.rowIndex + 1);
     });
     this.displayedRowNodes = this.loadedRowNodes;
     this.pipelineRows = this.loadedRowNodes;
@@ -1208,6 +1202,7 @@ export class RowModel<TData = any> {
     const seq = ++this.dataProcessorSeq;
     const controller = new AbortController();
     this.dataProcessorAbort = controller;
+    const current = () => seq === this.dataProcessorSeq && !controller.signal.aborted && !this.core.isDisposed();
     const columns = this.core.columnModel.getOrderedVisible();
     const rows = this.loadedRowNodes.flatMap((node) => node.data == null ? [] : [{ id: node.id, data: node.data }]);
     const filterLocally = !this.core.gridOptions.manualFiltering;
@@ -1224,19 +1219,19 @@ export class RowModel<TData = any> {
       quickFilterText: filterLocally ? this.activeQuickFilterText : null,
       signal: controller.signal
     })).then((result) => {
-      if (seq !== this.dataProcessorSeq || controller.signal.aborted || this.core.isDisposed()) return;
+      if (!current()) return;
       const seen = new Set<string>();
       const next: RowNode<TData>[] = [];
       for (const id of result.rowIds) {
         if (seen.has(id)) continue;
         seen.add(id);
         const node = this.nodesById.get(id);
-        if (node && !node.isDetail && !node.isGroup) next.push(node);
+        if (isDataRow(node)) next.push(node);
       }
       this.installProjection(next, startedAt);
       this.core.requestUpdate({ data: true });
     }).catch((error) => {
-      if (seq !== this.dataProcessorSeq || controller.signal.aborted || this.core.isDisposed()) return;
+      if (!current()) return;
       this.core.reportError(error, "dataProcessor.process");
       this.skipDataProcessorOnce = true;
       this.refreshRows();
@@ -1267,7 +1262,7 @@ export class RowModel<TData = any> {
     }
     const size = this.core.gridOptions.paginationPageSize;
     const pageCount = this.getPageCount();
-    const page = Math.max(1, Math.min(this.core.gridOptions.paginationPage, pageCount));
+    const page = clamp(this.core.gridOptions.paginationPage, 1, pageCount);
     this.core.gridOptions.paginationPage = page;
     const start = (page - 1) * size;
     this.displayedRowNodes = this.core.gridOptions.paginationMode === "server"
@@ -1304,7 +1299,7 @@ export class RowModel<TData = any> {
     if (!this.paginationActive) return;
     const pageCount = this.getPageCount();
     if (!Number.isFinite(page)) return;
-    const next = Math.max(1, Math.min(Math.round(page), pageCount));
+    const next = clamp(Math.round(page), 1, pageCount);
     if (next === this.core.gridOptions.paginationPage) return;
     this.core.gridOptions.paginationPage = next;
     this.applyPagination();
@@ -1407,7 +1402,7 @@ export class RowModel<TData = any> {
     const masters = this.mastersBuf;
     let count = 0;
     for (const node of this.displayedRowNodes) {
-      if (!node.isDetail && !node.isGroup) masters[count++] = node;
+      if (isDataRow(node)) masters[count++] = node;
     }
     masters.length = count;
     return masters;
@@ -1421,7 +1416,7 @@ export class RowModel<TData = any> {
         api: this.core.api, colDef: column.colDef, column, node,
         data: node.data, value, rowIndex: node.rowIndex
       });
-      return Math.max(1, Math.min(Math.round(requested) || 1, remaining));
+      return clamp(Math.round(requested) || 1, 1, remaining);
     } catch (error) {
       this.core.reportError(error, "rowSpan", { colId: column.id, rowId: node.id });
       return 1;
@@ -1458,7 +1453,7 @@ export class RowModel<TData = any> {
         ? this.explicitRowSpan(node, column, value, masters.length - index)
         : this.automaticRowSpan(masters, index, column, value, getCellValue);
       spans[index] = span;
-      for (let offset = 1; offset < span; offset++) spans[index + offset] = -1;
+      if (span > 1) spans.fill(-1, index + 1, index + span);
       index += span;
     }
     return spans;
@@ -1607,7 +1602,13 @@ export class RowModel<TData = any> {
   }
 
   toggleGroup(groupId: string): boolean {
-    return this.setGroupExpanded(groupId, !this.groupExpandedIds.has(groupId));
+    const expanded = !this.groupExpandedIds.has(groupId);
+    if (this.knownGroupIds.includes(groupId)) {
+      if (expanded) this.groupExpandedIds.add(groupId);
+      else this.groupExpandedIds.delete(groupId);
+      this.refreshRows();
+    }
+    return expanded;
   }
 
   isGroupExpanded(groupId: string): boolean {
@@ -1622,15 +1623,6 @@ export class RowModel<TData = any> {
       this.groupExpandedIds.clear();
     }
     if (this.groupExpandedIds.size !== size) this.refreshRows();
-  }
-
-  private setGroupExpanded(groupId: string, expanded: boolean): boolean {
-    if (!this.knownGroupIds.includes(groupId)) return expanded;
-    if (expanded === this.groupExpandedIds.has(groupId)) return expanded;
-    if (expanded) this.groupExpandedIds.add(groupId);
-    else this.groupExpandedIds.delete(groupId);
-    this.refreshRows();
-    return expanded;
   }
 
   canReorderRows(): boolean {
@@ -1648,8 +1640,7 @@ export class RowModel<TData = any> {
 
     const fromAllIdx = this.loadedRowNodes.indexOf(fromNode);
     const toAllIdx = this.loadedRowNodes.indexOf(toNode);
-    if (fromAllIdx < 0 || toAllIdx < 0) return false;
-    if (fromAllIdx === toAllIdx) return false;
+    if (fromAllIdx < 0 || toAllIdx < 0 || fromAllIdx === toAllIdx) return false;
 
     this.loadedRowNodes.splice(fromAllIdx, 1);
     this.loadedRowNodes.splice(toAllIdx, 0, fromNode);
@@ -1692,7 +1683,7 @@ export class RowModel<TData = any> {
   forEachNodeAfterFilterAndSort(callback: (node: RowNode<TData>, index: number) => void): void {
     let index = 0;
     for (const node of this.pipelineRows) {
-      if (node.isDetail || node.isGroup) continue;
+      if (!isDataRow(node)) continue;
       callback(node, index++);
     }
   }

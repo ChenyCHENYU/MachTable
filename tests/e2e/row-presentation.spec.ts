@@ -134,4 +134,14 @@ test("native focus restoration cannot scroll pinned viewports independently", as
     const tops = rows.map(row => row.getBoundingClientRect().top);
     return Math.max(...tops) - Math.min(...tops);
   })).toBeLessThanOrEqual(1);
+
+  const focused = page.locator('.mach-body-pane.mach-pane--right .mach-row[data-id="P0005"] button');
+  const layouts = await page.evaluate(() => {
+    const count = window.presentationApi.diagnostics.get().performance.layoutSampleCount;
+    document.getElementById("grid")!.style.width = "880px";
+    return count;
+  });
+  await expect.poll(() => page.evaluate(() => window.presentationApi.diagnostics.get().performance.layoutSampleCount))
+    .toBeGreaterThan(layouts);
+  await expect(focused).toBeFocused();
 });

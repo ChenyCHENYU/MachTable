@@ -6,7 +6,7 @@ import { hasContextualAutoHeight } from "../services/column";
 import type { InputChange } from "../services/inputService";
 import { hasColumnType } from "../core/resolveOptions";
 import { hasOwnOption } from "../lib/optionValues";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { RefreshCellsParams } from "../types/api";
 import { RangeSelectionModel, type NormalizedRange } from "../services/rangeSelectionModel";
 import { RowDragController } from "../services/rowDragController";
@@ -463,7 +463,7 @@ export class BodyRenderer {
     const positionedHeight = this.rowSizes.totalSize();
     if (positioned > 0 && offset < positionedHeight) return this.rowSizes.findIndex(offset);
     const index = positioned + Math.floor(Math.max(0, offset - positionedHeight) / this.core.gridOptions.rowHeight);
-    return Math.max(0, Math.min(index, rowCount - 1));
+    return clamp(index, 0, rowCount - 1);
   }
 
   private collectAutoHeightColumns(): Column[] {
@@ -541,7 +541,9 @@ export class BodyRenderer {
     }
   }
 
-  relayout(): void {
+  private retainedLayoutFocus?: { cell: Element; rowId?: string };
+
+  relayout(retainNativeFocus = false): void {
     this.applyContainerSizes();
     const viewport = this.core.skeleton.bodyViewports.center;
     const rowHeight = this.core.gridOptions.rowHeight;
@@ -561,7 +563,14 @@ export class BodyRenderer {
     this.updateCenterWindow();
     if (needed > this.rowPoolItems.length) this.growPool(needed);
     this.applyCellLayout();
-    this.updateRange(true, false);
+    const previousFocus = this.retainedLayoutFocus;
+    const focusedCell = retainNativeFocus && document.activeElement?.closest<HTMLElement>(".mach-cell");
+    this.retainedLayoutFocus = focusedCell ? { cell: focusedCell, rowId: focusedCell.parentElement?.dataset.id } : undefined;
+    try {
+      this.updateRange(true, false);
+    } finally {
+      this.retainedLayoutFocus = previousFocus;
+    }
     if (this.core.isDisposed()) return;
     this.refreshOverlays();
   }
@@ -1034,7 +1043,7 @@ export class BodyRenderer {
     if (!fn) return 1;
     try {
       const span = fn(createCellValueParams(this.core, node, column, this.core.readCellValue(node, column), rowIndex));
-      return Math.max(1, Math.min(Math.round(span) || 1, remaining));
+      return clamp(Math.round(span) || 1, 1, remaining);
     } catch (error) {
       this.core.reportError(error, "colSpan", { colId: column.id, rowId: node.id });
       return 1;
@@ -1100,13 +1109,7 @@ export class BodyRenderer {
       cell.replaceChildren(bar);
       this.resetSpanStyle(cell);
     } else {
-      if (force && (columns == null || columns.has(column.id))) {
-        const data = node.data;
-        cleanupCellContent(this.core, cell);
-        // A destroy callback may synchronously replace the grid, rows or pooled cell.
-        if (this.core.isDisposed() || node.data !== data || this.core.rowModel.getDisplayedRow(node.rowIndex) !== node ||
-          this.core.columnModel.getColumn(column.id) !== column || this.getCellElement(node.rowIndex, column.id) !== cell) return false;
-      }
+      if (force && columns?.has(column.id) !== false && !this.releaseCellRenderer(cell, node, column)) return false;
       cell.removeAttribute("aria-busy");
       const editable = this.core.editingService.isEditable(node, column);
       cell.setAttribute("aria-readonly", editable ? "false" : "true");
@@ -1116,6 +1119,9 @@ export class BodyRenderer {
       if (kind !== "standard") {
         cleanupCellContent(this.core, cell);
         this.renderStructuralCell(kind, cell, node, column);
+      } else if (!force && this.retainedLayoutFocus?.cell === cell && this.retainedLayoutFocus.rowId === node.id) {
+        // Keep the active renderer when a geometry-only pass still owns the same pooled cell.
+        this.applyCellSpanStyle(cell, node, column);
       } else {
         renderDataCell(this.core, cell, node, column);
         this.applyCellSpanStyle(cell, node, column);
@@ -1124,6 +1130,14 @@ export class BodyRenderer {
     }
     this.applyRangeClass(cell, rowIndex, column);
     return true;
+  }
+
+  private releaseCellRenderer(cell: HTMLElement, node: RowNode<any>, column: Column): boolean {
+    const data = node.data;
+    cleanupCellContent(this.core, cell);
+    // A destroy callback may synchronously replace the grid, rows or pooled cell.
+    return !this.core.isDisposed() && node.data === data && this.core.rowModel.getDisplayedRow(node.rowIndex) === node &&
+      this.core.columnModel.getColumn(column.id) === column && this.getCellElement(node.rowIndex, column.id) === cell;
   }
 
   private cellRenderKind(node: RowNode<any>, column: Column): CellRenderKind {
@@ -1752,7 +1766,7 @@ export class BodyRenderer {
     for (let index = horizontal ? r1 : c1; index <= lineEnd; index++) {
       const row = horizontal ? this.core.rowModel.getDisplayedRow(index) : undefined;
       const column = horizontal ? undefined : flat[index];
-      if (horizontal ? !row || row.isDetail || row.isGroup : !isFillableColumn(column)) continue;
+      if (horizontal ? !isDataRow(row) : !isFillableColumn(column)) continue;
       this.fillLine(flat, sourceStart, sourceEnd, targetEnd, changes, row, column);
     }
     this.core.applyInputChanges(changes);

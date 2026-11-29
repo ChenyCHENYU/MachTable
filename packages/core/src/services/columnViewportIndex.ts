@@ -1,4 +1,5 @@
 import type { Column } from "./column";
+import { clamp } from "../lib/dom";
 
 function findBoundary(values: Float64Array, target: number, afterEqual = false): number {
   let low = 0;
@@ -34,18 +35,18 @@ export class ColumnViewportIndex {
   }
 
   offsetAt(index: number): number {
-    const safe = Math.max(0, Math.min(Math.trunc(index), this.columnStartOffsets.length - 1));
+    const safe = clamp(Math.trunc(index), 0, this.columnStartOffsets.length - 1);
     return this.columnStartOffsets[safe] ?? 0;
   }
 
   indexAt(offset: number): number {
-    const count = Math.max(0, this.columnStartOffsets.length - 1);
+    const count = this.columnStartOffsets.length - 1;
     if (count === 0) return -1;
-    return Math.min(count - 1, Math.max(0, findBoundary(this.columnStartOffsets, Math.max(0, offset), true) - 1));
+    return clamp(findBoundary(this.columnStartOffsets, Math.max(0, offset), true) - 1, 0, count - 1);
   }
 
   visibleRange(scrollLeft: number, viewportWidth: number, overscan = 2): { first: number; lastExcl: number } {
-    const count = Math.max(0, this.columnStartOffsets.length - 1);
+    const count = this.columnStartOffsets.length - 1;
     if (count === 0 || viewportWidth <= 0 || this.totalWidth() <= viewportWidth) {
       return { first: 0, lastExcl: count };
     }

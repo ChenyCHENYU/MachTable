@@ -1,6 +1,6 @@
 import { normalizePositive } from "../lib/optionValues";
 import type { GridCore } from "../core/gridCore";
-import type { Column } from "./column";
+import { columnLabel, type Column } from "./column";
 import type { RefreshCellsParams } from "../types/api";
 import { formatCellValueWith } from "../render/cellContent";
 import { statusEntry } from "../lib/columnStatus";
@@ -75,7 +75,7 @@ export class ColumnSizing {
 
   private headerWidth(column: Column): number {
     const def = column.colDef;
-    const label = def.headerName ?? def.field ?? column.id;
+    const label = columnLabel(column);
     return Math.ceil(Math.max(def.minWidth ?? 0,
       this.textWidth(label) + label.length * 0.15 + 28 +
       (column.sortable ? 20 : 0) + (column.filterable ? 28 : 0) +
