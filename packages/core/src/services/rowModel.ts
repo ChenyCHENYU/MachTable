@@ -1,6 +1,6 @@
 import type { GridCore } from "../core/gridCore";
 import { hasContextualAutoHeight } from "./column";
-import { createAbortError } from "../lib/abortable";
+import { abortable, createAbortError } from "../lib/abortable";
 import { isDataRow, type RowNode } from "../types/row";
 import type { FilterModel } from "../types/colDef";
 import type { AdvancedFilterModel } from "../types/advancedFilter";
@@ -743,12 +743,12 @@ export class RowModel<TData = any> {
 
     const current = () => !controller.signal.aborted && !this.core.isDisposed() &&
       this.treeLoadControllers.get(id) === controller && this.nodesById.get(id) === node;
-    const request = Promise.resolve().then(() => current() ? loader({
+    const request = abortable(Promise.resolve().then(() => current() ? loader({
       data: node.data!,
       node,
       api: this.core.api,
       signal: controller.signal
-    }) : []).then((children) => {
+    }) : []), controller.signal).then((children) => {
       if (!current()) return [];
       if (!Array.isArray(children)) {
         throw new TypeError("[MachTable] loadTreeChildren must resolve to an array.");
@@ -775,7 +775,8 @@ export class RowModel<TData = any> {
         }
       }
     });
-    this.treeLoadPromises.set(id, request);
+    // A refresh callback can replace the owner before its waiter is registered.
+    if (current()) this.treeLoadPromises.set(id, request);
     return request;
   }
 

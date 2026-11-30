@@ -76,6 +76,7 @@ function createEditButton(kind: "confirm" | "cancel", label: string): HTMLButton
 export class EditingService {
   private cellEditing: CellEditingState | null = null;
   private rowEditing: RowEditingState | null = null;
+  private preparingStop?: CellEditingState | RowEditingState;
   private stopPromise: Promise<boolean> | null = null;
   private stopToken = 0;
   private startToken = 0;
@@ -275,8 +276,10 @@ export class EditingService {
       this.stopPromise = null;
       return Promise.resolve(this.finishCellStop(editing, true, editing.oldValue));
     }
-    if (this.stopPromise) return this.stopPromise;
+    return this.prepareStop(editing, () => this.commitCellEditor(editing));
+  }
 
+  private commitCellEditor(editing: CellEditingState): Promise<boolean> {
     let newValue: any;
     let source = "cellEditor.getValue";
     try {
@@ -292,12 +295,14 @@ export class EditingService {
     } catch (error) {
       this.core.reportError(error, source, { colId: editing.column.id, rowId: editing.node.id });
       if (source !== "valueParser") return Promise.resolve(this.finishCellStop(editing, true, editing.oldValue));
-      this.showError(editing.editor, error instanceof Error ? error.message : String(error));
+      if (this.cellEditing === editing) this.showError(editing.editor, error instanceof Error ? error.message : String(error));
       return Promise.resolve(false);
     }
 
+    if (this.cellEditing !== editing) return Promise.resolve(false);
     const changes = [{ node: editing.node, column: editing.column, oldValue: editing.oldValue, newValue }];
     const guard = this.core.inputService.guardChanges(changes);
+    if (this.cellEditing !== editing) return Promise.resolve(false);
     const token = ++this.stopToken;
     const current = () => token === this.stopToken && this.cellEditing === editing && guard();
     const finish = (errors: Array<{ colId: string; message: string }>): boolean => {
@@ -323,7 +328,10 @@ export class EditingService {
       this.stopPromise = null;
       return Promise.resolve(this.finishRowStop(row, true));
     }
-    if (this.stopPromise) return this.stopPromise;
+    return this.prepareStop(row, () => this.commitRowEditors(row));
+  }
+
+  private commitRowEditors(row: RowEditingState): Promise<boolean> {
     for (const draft of row.drafts.values()) this.captureRowDraft(draft);
     const changes: InputChange[] = [];
     for (const draft of row.drafts.values()) {
@@ -334,14 +342,16 @@ export class EditingService {
       }
       catch (error) {
         this.core.reportError(error, "valueParser", { colId: draft.column.id, rowId: row.node.id });
-        this.showRowErrors(row, [{ draft, message: error instanceof Error ? error.message : String(error) }]);
+        if (this.rowEditing === row) this.showRowErrors(row, [{ draft, message: error instanceof Error ? error.message : String(error) }]);
         return Promise.resolve(false);
       }
     }
     if (changes.length === 0) return Promise.resolve(this.finishRowStop(row, false, changes));
+    if (this.rowEditing !== row) return Promise.resolve(false);
     const changed = changes.map(change => row.drafts.get(change.column.id)!);
     const rawValues = changed.map(draft => draft.value);
     const guard = this.core.inputService.guardChanges(changes);
+    if (this.rowEditing !== row) return Promise.resolve(false);
     const token = ++this.stopToken;
     const current = () => token === this.stopToken && this.rowEditing === row && guard();
     for (const draft of changed) draft.error = undefined;
@@ -367,19 +377,35 @@ export class EditingService {
     });
   }
 
+  /** A callback cannot submit its own session again while the first call is still preparing it. */
+  private prepareStop(session: CellEditingState | RowEditingState, commit: () => Promise<boolean>): Promise<boolean> {
+    if (this.stopPromise) return this.stopPromise;
+    if (this.preparingStop === session) return Promise.resolve(false);
+    const previous = this.preparingStop;
+    this.preparingStop = session;
+    try { return commit(); }
+    finally { this.preparingStop = previous; }
+  }
+
   private validateStop(
     changes: readonly InputChange[],
     current: () => boolean,
     finish: (errors: Array<{ colId: string; message: string }>) => boolean,
     beginBusy: () => void
   ): Promise<boolean> {
+    const token = this.stopToken;
     const validation = this.core.inputService.validateChanges(changes, current);
     if (!isPromise(validation)) return Promise.resolve(finish(validation));
-    beginBusy();
+    // Validation hooks can synchronously cancel this session and submit a different editor.
+    if (token !== this.stopToken) {
+      void Promise.resolve(validation).catch(() => undefined);
+      return Promise.resolve(false);
+    }
     const task = validation.then(finish).finally(() => {
       if (this.stopPromise === task) this.stopPromise = null;
     });
     this.stopPromise = task;
+    beginBusy();
     return task;
   }
 

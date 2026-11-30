@@ -1,6 +1,6 @@
 import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "./column";
-import { mountThemedPortal, unmountThemedPortal, bindListeners, clamp, el } from "../lib/dom";
+import { mountPortal, unmountThemedPortal, bindListeners, clamp, el } from "../lib/dom";
 
 const DRAG_THRESHOLD = 6;
 type ColumnDragContext = Pick<
@@ -16,12 +16,13 @@ interface ColumnDragState {
   targetIndex: number;
   pane: "left" | "center" | "right";
   containerLeft: number;
+  containerScale: number;
   startScrollLeft: number;
   fromIndex: number;
-  midpoints: Float64Array;
-  offsets: Float64Array;
-  ghostWidth: number;
-  ghostHeight: number;
+  columns: readonly Column[];
+  ghostRect: DOMRect;
+  ghostScaleX: number;
+  ghostScaleY: number;
 }
 
 /** @internal Column drag state and listeners stay with the grid. */
@@ -77,21 +78,15 @@ export class ColumnDragService {
     const ghost = el("div", "mach-column-drag-ghost");
     ghost.textContent = columnLabel(pending.column);
     ghost.ariaHidden = "true";
-    mountThemedPortal(ghost, this.core.skeleton.root);
+    mountPortal(ghost, cellEl, this.core.skeleton.root);
     cellEl.parentElement.appendChild(indicator);
     cellEl.classList.add("mach-header-cell--dragging");
     this.core.skeleton.root.classList.add("mach-root--dragging");
     const pane = this.core.columnModel.paneOf(pending.column);
     const container = this.core.skeleton.headerRowContainers[pane];
     const columns = this.core.columnModel.getPaneColumns(pane);
-    const offsets = new Float64Array(columns.length + 1);
-    const midpoints = new Float64Array(columns.length);
-    for (let index = 0; index < columns.length; index++) {
-      const width = columns[index].currentWidth;
-      midpoints[index] = offsets[index] + width / 2;
-      offsets[index + 1] = offsets[index] + width;
-    }
     const ghostRect = ghost.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
     this.dragging = {
       column: pending.column,
       cellEl,
@@ -99,13 +94,14 @@ export class ColumnDragService {
       indicator,
       targetIndex: -1,
       pane,
-      containerLeft: container.getBoundingClientRect().left,
+      containerLeft: containerRect.left,
+      containerScale: containerRect.width ? container.offsetWidth / containerRect.width || 1 : 1,
       startScrollLeft: this.core.skeleton.bodyViewports.center.scrollLeft,
       fromIndex: columns.indexOf(pending.column),
-      midpoints,
-      offsets,
-      ghostWidth: ghostRect.width,
-      ghostHeight: ghostRect.height
+      columns,
+      ghostRect,
+      ghostScaleX: ghostRect.width ? ghost.offsetWidth / ghostRect.width || 1 : 1,
+      ghostScaleY: ghostRect.height ? ghost.offsetHeight / ghostRect.height || 1 : 1
     };
     this.applyIndicator(e.clientX, e.clientY);
   }
@@ -124,23 +120,27 @@ export class ColumnDragService {
   private applyIndicator(clientX: number, clientY: number): void {
     const dragging = this.dragging;
     if (!dragging) return;
-    const ghostX = clamp(clientX + 12, 8, window.innerWidth - dragging.ghostWidth - 8);
-    const ghostY = clamp(clientY + 12, 8, window.innerHeight - dragging.ghostHeight - 8);
+    // The portalled ghost and the headers can have different containing blocks.
+    const rect = dragging.ghostRect;
+    const ghostX = (clamp(clientX + 12, 8, window.innerWidth - rect.width - 8) - rect.left) * dragging.ghostScaleX;
+    const ghostY = (clamp(clientY + 12, 8, window.innerHeight - rect.height - 8) - rect.top) * dragging.ghostScaleY;
     dragging.ghost.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0)`;
 
     const scrollDelta = dragging.pane === "center"
       ? this.core.skeleton.bodyViewports.center.scrollLeft - dragging.startScrollLeft
       : 0;
-    const x = clientX - (dragging.containerLeft - scrollDelta);
-    let target = dragging.midpoints.length;
-    for (let index = 0; index < dragging.midpoints.length; index++) {
-      if (x < dragging.midpoints[index]) {
-        target = index;
-        break;
-      }
+    const x = (clientX - dragging.containerLeft) * dragging.containerScale + scrollDelta;
+    const model = this.core.columnModel;
+    if (model.getPaneColumns(dragging.pane) !== dragging.columns) {
+      dragging.targetIndex = -1;
+      dragging.indicator.remove();
+      return;
     }
+    const widths = model.paneWidths[dragging.pane];
+    const index = widths.indexAt(x);
+    const target = x < (widths.offsetAt(index) + widths.offsetAt(index + 1)) / 2 ? index : index + 1;
     dragging.targetIndex = target > dragging.fromIndex ? target - 1 : target;
-    dragging.indicator.style.transform = `translate3d(${dragging.offsets[target]}px, 0, 0)`;
+    dragging.indicator.style.transform = `translate3d(${widths.offsetAt(target)}px, 0, 0)`;
   }
 
   private onUp = (event: PointerEvent): void => {

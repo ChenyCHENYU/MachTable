@@ -3,7 +3,7 @@ import type { ColumnFilter } from "../types/colDef";
 import { normalizeAdvancedFilterModel } from "../lib/advancedFilter";
 import { button, createWorkbench, element, select, type WorkbenchHandle, type WorkbenchOptions } from "./shared";
 import { resolveFilterFields, type FilterField, type ResolvedFilterField } from "./filterFields";
-import { cloneFilterDraft, countFilterNodes, defaultFilter, FILTER_MATCHES, inspectFilterDraft, MATCH_LABELS } from "./filterDraft";
+import { cloneFilterDraft, defaultFilter, FILTER_MATCHES, inspectFilterDraft, MATCH_LABELS } from "./filterDraft";
 
 export interface AdvancedFilterBuilderOptions<TData = any> extends WorkbenchOptions<TData> {
   /** Usually inferred from column definitions; provide only ambiguous/schema-specific fields. */
@@ -54,7 +54,7 @@ class FilterBuilder<TData> implements AdvancedFilterBuilder {
         // Keep removed fields visible in an open draft even when the active
         // filter was reconciled against a newer schema.
         const fields = resolveFilterFields(options.api, options.fields);
-        if (this.changed || inspectFilterDraft(this.draft, fields).length) this.external = true;
+        if (this.changed || inspectFilterDraft(this.draft, fields).errors.length) this.external = true;
         else this.draft = cloneFilterDraft(options.api.filtering.getAdvancedModel());
         this.refreshWithFields(fields);
       })
@@ -106,7 +106,8 @@ class FilterBuilder<TData> implements AdvancedFilterBuilder {
     this.fields = fields;
     this.panel.syncTheme();
     this.controls.clear();
-    this.nodeCount = this.draft ? countFilterNodes(this.draft.root) : 0;
+    const { count, errors } = inspectFilterDraft(this.draft, fields);
+    this.nodeCount = count;
     this.panel.body.replaceChildren();
     if (this.draft) this.panel.body.append(this.renderNode(this.draft.root, "root", 0, () => { this.draft = null; }));
     else {
@@ -116,7 +117,7 @@ class FilterBuilder<TData> implements AdvancedFilterBuilder {
       this.panel.body.append(empty);
     }
     this.panel.status.tabIndex = -1;
-    this.updateStatus();
+    this.updateStatus(errors);
   }
 
   destroy(): void {
@@ -135,8 +136,7 @@ class FilterBuilder<TData> implements AdvancedFilterBuilder {
 
   private alive(): boolean { return !this.destroyed && !this.options.api.isDestroyed(); }
 
-  private updateStatus(): string[] {
-    const errors = inspectFilterDraft(this.draft, this.fields);
+  private updateStatus(errors = inspectFilterDraft(this.draft, this.fields).errors): string[] {
     this.panel.status.textContent = errors.length ? errors.join("；")
       : this.external ? "筛选已外部更新；当前草稿已保留，取消可重载。" : "AND / OR 组合条件，NOT 排除整组。";
     this.panel.status.classList.toggle("mach-workbench__status--error", errors.length > 0);

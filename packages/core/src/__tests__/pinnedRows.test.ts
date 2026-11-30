@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createGrid } from "../index";
 import type { GridApi, ColDef } from "../index";
 
@@ -23,6 +23,21 @@ function createHost(): HTMLElement {
   return host;
 }
 
+function scrollToColumn(host: HTMLElement, left: number): void {
+  const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
+  Object.defineProperty(viewport, "clientWidth", { value: 640, configurable: true });
+  viewport.scrollLeft = left;
+  viewport.dispatchEvent(new Event("scroll"));
+}
+
+function wideColumns(renderer: ColDef<Row>["cellRenderer"]): ColDef<Row>[] {
+  return [
+    { field: "name", colId: "left", pinned: "left", width: 80 },
+    ...Array.from({ length: 500 }, (_, i): ColDef<Row> => ({ field: "name", colId: `c${i}`, width: 80, cellRenderer: renderer })),
+    { field: "name", colId: "right", pinned: "right", width: 80 }
+  ];
+}
+
 describe("pinned top/bottom rows", () => {
   const defs: ColDef<Row>[] = [
     { colId: "sel", headerName: "", width: 46, checkboxSelection: true, sortable: false, resizable: false, movable: false },
@@ -30,7 +45,8 @@ describe("pinned top/bottom rows", () => {
     { field: "amount", headerName: "金额", width: 120, type: "rightAligned" }
   ];
 
-  it("renders pinned top and bottom rows with formatted values", () => {    const host = createHost();
+  it("renders pinned top and bottom rows with formatted values", () => {
+    const host = createHost();
     const api: GridApi<Row> = createGrid<Row>(host, {
       columnDefs: defs,
       rowData: rows,
@@ -94,6 +110,119 @@ describe("pinned top/bottom rows", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(topSeg.style.transform).toContain("-120");
     api.destroy();
+  });
+
+  it("reuses focused fixed-row cells and only mounts newly visible center columns", async () => {
+    const host = createHost();
+    const destroy = vi.fn();
+    const create = vi.fn(() => ({ el: document.createElement("input"), destroy }));
+    const api = createGrid<Row>(host, {
+      rowNumber: false, columnLayout: "normal", columnDefs: wideColumns(create),
+      pinnedTopRowData: rows.slice(0, 2), pinnedBottomRowData: rows.slice(0, 2)
+    });
+    try {
+      const center = ".mach-pinned-seg--center .mach-cell";
+      const top = host.querySelector(".mach-pinned-rows--top")!;
+      scrollToColumn(host, 320);
+      await vi.waitFor(() => expect(host.querySelectorAll(center)).toHaveLength(48));
+      expect(top.querySelector(`${center}[data-col-id="c2"]`)).not.toBeNull();
+      const left = top.querySelector('.mach-cell[data-col-id="left"]');
+      const right = top.querySelector('.mach-cell[data-col-id="right"]');
+      const input = top.querySelector<HTMLInputElement>(`${center}[data-col-id="c5"] input`)!;
+      input.value = "draft";
+      input.focus();
+      destroy.mockClear();
+      create.mockClear();
+
+      scrollToColumn(host, 400);
+      await vi.waitFor(() => expect(top.querySelector(`${center}[data-col-id="c14"]`)).not.toBeNull());
+      expect(host.querySelectorAll(center)).toHaveLength(48);
+      expect(create).toHaveBeenCalledTimes(4);
+      expect(destroy).toHaveBeenCalledTimes(4);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("draft");
+      const entering = top.querySelector<HTMLElement>(`${center}[data-col-id="c14"]`)!;
+      expect(entering.getAttribute("aria-colindex")).toBe("16");
+      expect(entering.style.left).toBe("1120px");
+      expect(entering.style.width).toBe("80px");
+      expect(top.querySelector('.mach-cell[data-col-id="left"]')).toBe(left);
+      expect(top.querySelector('.mach-cell[data-col-id="right"]')).toBe(right);
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
+  it.each(["mount", "unmount"])("retains new fixed rows when a center renderer changes data during %s", async (phase) => {
+    const host = createHost();
+    let armed = false;
+    const change = () => {
+      if (!armed) return;
+      armed = false;
+      api.view.setPinnedRows("top", [rows[1]]);
+    };
+    const retired = vi.fn();
+    const api = createGrid<Row>(host, {
+      rowNumber: false, columnLayout: "normal",
+      columnDefs: wideColumns(({ column, data }) => {
+        const label = document.createElement("span");
+        label.textContent = data!.name;
+        if (phase === "mount" && column.id === "c14") change();
+        return { el: label, destroy: () => {
+          if (data === rows[0] && column.id === "c14") retired();
+          if (phase === "unmount" && column.id === "c2") change();
+        } };
+      }),
+      pinnedTopRowData: [rows[0]]
+    });
+    try {
+      const top = host.querySelector(".mach-pinned-rows--top")!;
+      const cells = ".mach-pinned-seg--center .mach-cell";
+      scrollToColumn(host, 320);
+      await vi.waitFor(() => expect(top.querySelectorAll(cells)).toHaveLength(12));
+      retired.mockClear();
+      armed = true;
+      scrollToColumn(host, 400);
+      await vi.waitFor(() => expect(top.querySelector(`${cells}[data-col-id="c14"]`)?.textContent).toBe("b"));
+      expect(top.querySelectorAll(cells)).toHaveLength(12);
+      expect(top.querySelector(`${cells}[data-col-id="c2"]`)).toBeNull();
+      expect(retired).toHaveBeenCalledTimes(phase === "mount" ? 1 : 0);
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
+  it.each(["replace columns", "destroy the grid"])("ends the old fixed-row rebuild when a renderer can %s", action => {
+    const host = createHost();
+    let armed = false;
+    const retire = vi.fn();
+    const column: ColDef<Row> = { field: "name", width: 120, cellRenderer: ({ data }) => {
+      if (armed && data === rows[0]) {
+        armed = false;
+        if (action === "replace columns") api.columns.setDefinitions([{ field: "amount", width: 120 }]);
+        else api.destroy();
+        return { el: document.createElement("div"), destroy: retire };
+      }
+      return data?.name;
+    } };
+    const api = createGrid<Row>(host, {
+      rowNumber: false, columnDefs: [column], pinnedTopRowData: [rows[0]], pinnedBottomRowData: [rows[1]]
+    });
+    try {
+      armed = true;
+      expect(() => api.columns.setDefinitions([{ ...column }])).not.toThrow();
+      expect(retire).toHaveBeenCalledOnce();
+      if (action === "replace columns") {
+        const cell = ".mach-pinned-seg--center .mach-cell";
+        expect([...host.querySelectorAll(cell)].map(el => el.textContent)).toEqual(["10", "20"]);
+      } else {
+        expect(host.querySelector(".mach-root")).toBeNull();
+      }
+    } finally {
+      api.destroy();
+      host.remove();
+    }
   });
 
   it("excludes pinned rows from csv export and row selection", () => {

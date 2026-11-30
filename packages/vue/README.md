@@ -55,6 +55,8 @@ const columns = defineVueColumns<Row>([
 
 默认 `list` 显示序号和内置分页，可通过 `:row-number="false"`、`:pagination="false"` 分别关闭。需要定制序号时直接声明 `indexColumn()`。
 
+宽表配置 `pinned-top-row-data`、`pinned-bottom-row-data` 或 `show-summary` 后，会自动跟随正文列窗口。见[固定行与合计](https://github.com/ChenyCHENYU/MachTable/blob/v0.42.6/docs/recipes/pinned-rows.md)。
+
 后端同时返回列和行时，可以一次替换查询结果。接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽和筛选策略沿用表格列默认值。只刷新数据时复用列定义。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。
 
 业务列优先用 `defineVueColumns()` 的 `render(row, index, params)` 返回 VNode；它保留 Vue 应用上下文、支持原位刷新，并遵循全局、表格和单列对齐配置。复杂页面编排仍可使用 `#cell-*` 具名插槽，具名插槽会显式覆盖同列 `render`。常规场景只需列、数据与场景选择。业务确有较多实例参数时，可用一次 `v-bind="tableConfig"` 注入；`rowData`、`columnDefs` 和实例 `ref` 保持显式，便于看清数据来源。

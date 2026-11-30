@@ -1,6 +1,7 @@
 export { equivalentConfigValue, equivalentGridOption } from "./lib/configurationEquality";
 /** Shared cancellation boundary for official adapter workflows. */
 export { abortable } from "./lib/abortable";
+export { revealGridRow } from "./lib/gridRowReveal";
 export {
   fetchRemotePage, isRemoteQueryAbort, notifyRemoteQuery, reconcileRemotePageSelection, remotePageSizes, snapshotQueryValue
 } from "./lib/remoteQuery";

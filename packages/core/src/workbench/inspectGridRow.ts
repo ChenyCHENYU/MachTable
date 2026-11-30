@@ -67,13 +67,14 @@ function dragReasons<T>(api: GridApi<T>, node: RowNode<T>, grouped: boolean, mod
   if (node.loading || node.treeLoading) add("ROW_LOADING", "该行正在加载，不能拖拽。");
   if (api.editing.isRowActive() || api.view.getRoot()?.querySelector(".mach-cell--editing")) add("EDITING_ACTIVE", "存在活动编辑，请先保存或取消。");
   if (grouped) add("GROUPING_ACTIVE", "自动分组模式不支持行拖拽。");
-  managedReasons(api, modes, reasons);
+  managedReasons(api, modes, add);
   return reasons;
 }
 
-function managedReasons<T>(api: GridApi<T>, modes: GridExecutionInspection, reasons: GridRowDiagnostic[]): void {
+function managedReasons<T>(
+  api: GridApi<T>, modes: GridExecutionInspection, add: (code: GridRowDiagnosticCode, message: string) => void
+): void {
   if (api.getOption("applyRowDrag") === false) return;
-  const add = (code: GridRowDiagnosticCode, message: string) => { reasons.push({ code, message }); };
   if (api.getOption("treeData")) add("MANAGED_TREE", "托管重排仅支持扁平数据；层级排序需非托管策略。");
   if (api.rows.isRemote()) add("MANAGED_DATASOURCE", "datasource 不允许默认托管重排，请提交稳定 ID 排序意图。");
   if (modes.processorConfigured) add("MANAGED_PROCESSOR", "dataProcessor 不支持托管重排。");

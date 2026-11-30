@@ -40,21 +40,24 @@ function resolveField<TData>(column: ColDef<TData>, colId: string, api: GridApi<
 
 function explicitOptions<TData>(column: ColDef<TData>): FilterField["options"] {
   return column.cellEditorParams?.options
-    ?? (column.filterParams?.values ?? column.cellEditorParams?.values)?.map((value) => ({ label: String(value ?? "空值"), value }));
+    ?? (column.filterParams?.values ?? column.cellEditorParams?.values)?.map(filterOption);
+}
+
+function filterOption(value: string | number | null) {
+  return { label: String(value ?? "空值"), value };
 }
 
 /** Set fields without explicit options use a bounded sample of the current view. */
 function sampledOptions<TData>(column: ColDef<TData>, api: GridApi<TData>): FilterField["options"] {
   if (column.filter !== "set" || !column.field) return undefined;
-  const values = new Map<string, { label: string; value: string | number | null }>();
+  const values = new Map<string | number | null, ReturnType<typeof filterOption>>();
   for (let index = 0; index < Math.min(api.rows.getCount(), 2000); index++) {
     const node = api.rows.getAt(index);
     if (!node || node.data == null || node.isGroup || node.isDetail) continue;
     const value: unknown = getByPath(node.data, column.field);
     if (value !== null && typeof value !== "string" && typeof value !== "number") continue;
     if (typeof value === "number" && !Number.isFinite(value)) continue;
-    const key = JSON.stringify([typeof value, value]);
-    values.set(key, { label: String(value ?? "空值"), value });
+    values.set(value, filterOption(value));
   }
   return [...values.values()];
 }

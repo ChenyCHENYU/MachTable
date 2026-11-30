@@ -119,6 +119,47 @@ test("short modal column settings leave the button usable and follow horizontal 
   await expect(dialog).toBeVisible();
 });
 
+test("column drag preview stays with the pointer inside a scaled native modal", async ({ page }) => {
+  const dialog = await openGridDialog(page, true);
+  const source = dialog.locator('.mach-header-cell[data-col-id="id"] .mach-header-label');
+  const target = dialog.locator('.mach-header-cell[data-col-id="extra-0"]');
+  const from = (await source.boundingBox())!;
+  const to = (await target.boundingBox())!;
+  const x = to.x + to.width / 2 + 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(from.x + from.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 8 });
+  try {
+    const ghost = dialog.locator(".mach-column-drag-ghost");
+    await expect(ghost).toBeVisible();
+    await expect.poll(async () => {
+      const box = (await ghost.boundingBox())!;
+      return Math.max(Math.abs(box.x - x - 12), Math.abs(box.y - y - 12));
+    }).toBeLessThan(3);
+  } finally {
+    await page.mouse.up();
+  }
+  expect(await page.evaluate(() => Reflect.get(window, "testGrid").columns.getState().slice(0, 2).map(({ colId }: { colId: string }) => colId)))
+    .toEqual(["extra-0", "id"]);
+  await expect(dialog.locator(".mach-column-drag-ghost")).toHaveCount(0);
+
+  const nextSource = (await target.boundingBox())!;
+  const nextTarget = (await source.boundingBox())!;
+  await page.mouse.move(nextSource.x + nextSource.width / 2, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(nextTarget.x + nextTarget.width / 2 + 2, y, { steps: 8 });
+    await expect(dialog.locator(".mach-column-drag-ghost")).toBeVisible();
+    await page.evaluate(() => Reflect.get(window, "testGrid").columns.setVisible("extra-3", false));
+  } finally {
+    await page.mouse.up();
+  }
+  expect(await page.evaluate(() => Reflect.get(window, "testGrid").columns.getState().slice(0, 2).map(({ colId }: { colId: string }) => colId)))
+    .toEqual(["extra-0", "id"]);
+  await expect(dialog.locator(".mach-column-drag-ghost")).toHaveCount(0);
+});
+
 test("open filter in a modal follows its grid theme and keeps the draft", async ({ page }) => {
   const dialog = await openGridDialog(page);
   await dialog.locator(".mach-filter-btn").click();

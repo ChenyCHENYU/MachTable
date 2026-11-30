@@ -349,6 +349,28 @@ describe("watermark", () => {
 });
 
 describe("empty state", () => {
+  it("retains the filtered-empty action through layout and updates it with the locale", async () => {
+    const host = createHost();
+    const api = createGrid<Row>(host, { columnDefs: [{ field: "name" }], rowData: makeRows(2) });
+    try {
+      await api.whenReady();
+      api.filtering.setQuickText("no matches");
+      const reset = host.querySelector<HTMLButtonElement>(".mach-empty button")!;
+      const icon = host.querySelector(".mach-empty svg");
+      reset.focus();
+      api.view.refreshLayout();
+      expect(host.querySelector(".mach-empty button")).toBe(reset);
+      expect(host.querySelector(".mach-empty svg")).toBe(icon);
+      expect(document.activeElement).toBe(reset);
+      api.updateOptions({ locale: { noMatchingRows: "本次无匹配", clearFilters: "清除筛选" } });
+      expect(host.querySelector(".mach-empty__title")?.textContent).toBe("本次无匹配");
+      expect(host.querySelector(".mach-empty button")?.textContent).toBe("清除筛选");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("distinguishes local filtering from empty data and clears all filters with one event", () => {
     const host = createHost();
     const changed = vi.fn();
@@ -414,6 +436,57 @@ describe("empty state", () => {
 });
 
 describe("loading state", () => {
+  it.each(["noRows", null] as const)("keeps the new overlay when cleanup reenters during %s", async (replacement) => {
+    const host = createHost();
+    const releaseError = vi.fn();
+    const releaseLoading = vi.fn(() => api.view.setOverlay("error"));
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "id" }], rowData: makeRows(1), overlayNoRowsTemplate: "Previous empty request",
+      overlayLoadingTemplate: () => ({ el: document.createElement("span"), destroy: releaseLoading }),
+      overlayErrorTemplate: () => {
+        const el = document.createElement("span");
+        el.textContent = "Current error";
+        return { el, destroy: releaseError };
+      }
+    });
+    try {
+      await api.whenReady();
+      api.view.setOverlay("loading");
+      api.view.setOverlay(replacement);
+      expect(host.querySelector(".mach-overlay[role=alert]")?.textContent).toBe("Current error");
+      expect(releaseLoading).toHaveBeenCalledOnce();
+      expect(releaseError).not.toHaveBeenCalled();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(releaseError).toHaveBeenCalledOnce();
+  });
+
+  it("releases an unmounted overlay result when its factory replaces the current overlay", async () => {
+    const host = createHost();
+    const stale = document.createElement("span");
+    const cleanup = vi.fn();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "id" }], rowData: makeRows(1), overlayErrorTemplate: "Current error",
+      overlayLoadingTemplate: () => {
+        api.view.setOverlay("error");
+        return { el: stale, destroy: cleanup };
+      }
+    });
+    try {
+      await api.whenReady();
+      api.view.setOverlay("loading");
+      expect(host.querySelector(".mach-overlay[role=alert]")?.textContent).toBe("Current error");
+      expect(stale.isConnected).toBe(false);
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
   it("shows a polished accessible loading state by default", () => {
     const host = createHost();
     const api: GridApi<Row> = createGrid<Row>(host, {

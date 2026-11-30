@@ -35,8 +35,8 @@ export function defaultFilter(field?: ResolvedFilterField): ColumnFilter {
   return { type, conditions: [{ match: "equals" }] };
 }
 
-export function inspectFilterDraft(model: AdvancedFilterModel | null, fields: readonly ResolvedFilterField[]): string[] {
-  if (!model) return [];
+export function inspectFilterDraft(model: AdvancedFilterModel | null, fields: readonly ResolvedFilterField[]): { count: number; errors: string[] } {
+  if (!model) return { count: 0, errors: [] };
   const errors: string[] = [];
   const byId = new Map(fields.map((field) => [field.colId, field]));
   let count = 0;
@@ -54,7 +54,7 @@ export function inspectFilterDraft(model: AdvancedFilterModel | null, fields: re
     errors.push(...filterValueErrors(node.filter, field.label));
   };
   visit(model.root, 0);
-  return [...new Set(errors)];
+  return { count, errors: [...new Set(errors)] };
 }
 
 function filterValueErrors(filter: ColumnFilter, label: string): string[] {
@@ -76,8 +76,4 @@ function validValue(value: unknown, type: string): boolean {
   if (typeof value !== "string" || !value.trim()) return false;
   return type !== "date" || /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
     && new Date(value).toISOString().slice(0, 10) === value;
-}
-
-export function countFilterNodes(node: AdvancedFilterNode): number {
-  return node.kind === "group" ? 1 + node.children.reduce((sum, child) => sum + countFilterNodes(child), 0) : 1;
 }

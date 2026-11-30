@@ -71,6 +71,9 @@ const GRID_STATE_CHANGE_EVENTS = new Set<GridEventType>([
 
 let gridUid = 0;
 
+interface GridStateWrite { key: string; store?: GridStateStore; state: GridState }
+type LayoutMode = "full" | "columns" | "content" | "resize" | "viewport";
+
 /** @internal Per-grid services are exposed only through the frozen GridApi facade. */
 export class GridCore<TData = any> {
   readonly gridId: number;
@@ -122,7 +125,7 @@ export class GridCore<TData = any> {
   private gridStateMutationVersion = 0;
   private restoringGridState: "normal" | "beforeRows" | null = null;
   private stateSaveInFlight = false;
-  private pendingStateSave: { key: string; store?: GridStateStore; state: GridState } | null = null;
+  private pendingStateSaves: GridStateWrite[] = [];
 
   constructor(container: HTMLElement, options: GridOptions<TData>) {
     let settleReady!: (api: GridApi<TData>) => void;
@@ -747,38 +750,48 @@ export class GridCore<TData = any> {
     }, persistence.debounceMs);
   }
 
-  persistGridState(): void {
-    const persistence = this.gridOptions.persistence;
-    if (!persistence || this.disposedState) return;
+  /** Flush a retiring identity while its old view is still current. */
+  flushGridStateSave(persistence = this.gridOptions.persistence): void {
+    if (!this.stateSaveTimer) return;
+    clearTimeout(this.stateSaveTimer);
+    this.stateSaveTimer = null;
+    this.persistGridState(persistence);
+  }
+
+  private persistGridState(persistence = this.gridOptions.persistence): void {
+    if (!persistence) return;
     const { key, store, sections } = persistence;
     const currentState = this.api.state.get();
     const state = sections ? selectGridStateSections(currentState, sections) : currentState;
-    const request = { key, ...(store ? { store } : {}), state };
+    const request = { key, store, state };
     if (this.stateSaveInFlight) {
-      this.pendingStateSave = request;
+      // Coalesce only the same storage identity; account/view changes must not erase each other's last snapshot.
+      const pending = this.pendingStateSaves.find(entry => entry.key === key && entry.store === store);
+      if (pending) pending.state = state;
+      else this.pendingStateSaves.push(request);
       return;
     }
     this.writeGridState(request);
   }
 
-  private writeGridState(request: { key: string; store?: GridStateStore; state: GridState }): void {
-    try {
-      const result = request.store
-        ? request.store.save(request.key, request.state)
-        : saveGridState(request.key, request.state);
-      if (!isPromise(result)) return;
-      this.stateSaveInFlight = true;
-      void Promise.resolve(result)
-        .catch((error) => this.reportError(error, "gridState.save"))
-        .finally(() => {
-          this.stateSaveInFlight = false;
-          const pending = this.pendingStateSave;
-          this.pendingStateSave = null;
-          if (pending) this.writeGridState(pending);
-        });
-    } catch (error) {
-      this.reportError(error, "gridState.save");
+  private writeGridState(next: GridStateWrite | undefined): void {
+    // Mark ownership before calling application code; synchronous save hooks may enqueue another state.
+    this.stateSaveInFlight = true;
+    while (next) {
+      try {
+        const result = next.store ? next.store.save(next.key, next.state) : saveGridState(next.key, next.state);
+        if (isPromise(result)) {
+          void Promise.resolve(result)
+            .catch((error) => this.reportError(error, "gridState.save"))
+            .finally(() => this.writeGridState(this.pendingStateSaves.shift()));
+          return;
+        }
+      } catch (error) {
+        this.reportError(error, "gridState.save");
+      }
+      next = this.pendingStateSaves.shift();
     }
+    this.stateSaveInFlight = false;
   }
 
   buildDefaultErrorState(): HTMLElement {
@@ -792,6 +805,7 @@ export class GridCore<TData = any> {
   }
 
   private loadingState?: { element: HTMLElement; label: HTMLElement };
+  private emptyState?: { element: HTMLElement; title: string; hint?: string; resetText?: string };
 
   buildDefaultLoadingState(): HTMLElement {
     const text = this.getLocaleText("loading");
@@ -818,26 +832,37 @@ export class GridCore<TData = any> {
   }
 
   buildDefaultEmptyState(): HTMLElement {
+    const { locale, manualFiltering } = this.gridOptions;
+    const filtered = !manualFiltering && !this.rowModel.isInfinite &&
+      this.rowModel.getAllNodes().length > 0 && this.rowModel.isFilterPresent();
+    const title = filtered
+      ? locale.noMatchingRows ?? locale.emptyRows ?? this.getLocaleText("noMatchingRows")
+      : this.getLocaleText("emptyRows");
+    const hint = !filtered || locale.emptyRowsHint ? this.getLocaleText("emptyRowsHint") : undefined;
+    const resetText = filtered ? this.getLocaleText("clearFilters") : undefined;
+    const previous = this.emptyState;
+    if (previous && previous.title === title && previous.hint === hint && previous.resetText === resetText) {
+      return previous.element;
+    }
+    const element = this.createDefaultEmptyState(title, hint, resetText);
+    this.emptyState = { element, title, hint, resetText };
+    return element;
+  }
+
+  private createDefaultEmptyState(title: string, hint?: string, resetText?: string): HTMLElement {
     const empty = el("div", "mach-empty");
 
     // Static library-owned SVG only; locale strings stay on textContent below.
     empty.innerHTML = '<svg class="mach-empty__icon" viewBox="0 0 96 84" aria-hidden="true"><rect stroke-opacity=".3" x="8" y="6" width="76" height="66" rx="9"/><path fill="#8b98ff" opacity=".12" stroke="none" d="M17 6H75Q84 6 84 15V26H8V15Q8 6 17 6Z"/><path stroke="var(--mach-body-fg)" opacity=".06" d="M8 26h76M38 26v46M61 26v46M8 42h76M8 57h76"/><path stroke-width="5" opacity=".5" d="M19 15h12m17 0h7m15 0h7"/><path stroke="var(--mach-body-fg)" opacity=".06" stroke-width="4" d="M19 34h12m14 0h8m15 0h8M19 49h12m14 0h8m15 0h8M19 64h12m14 0h8"/><circle stroke-opacity=".3" cx="72" cy="55" r="19"/><circle cx="70" cy="53" r="9"/><path d="m77 60 6 6m-16-16 6 6m0-6-6 6"/></svg>';
 
-    const { locale, manualFiltering } = this.gridOptions;
-    const filtered = !manualFiltering && !this.rowModel.isInfinite &&
-      this.rowModel.getAllNodes().length > 0 && this.rowModel.isFilterPresent();
     const titleEl = el("div", "mach-empty__title");
-    titleEl.textContent = filtered
-      ? locale.noMatchingRows ?? locale.emptyRows ?? this.getLocaleText("noMatchingRows")
-      : this.getLocaleText("emptyRows");
-    const hintEl = el("div", "mach-empty__hint");
-    hintEl.textContent = this.getLocaleText("emptyRowsHint");
+    titleEl.textContent = title;
     empty.append(titleEl);
-    if (!filtered || locale.emptyRowsHint) empty.append(hintEl);
-    if (filtered) {
+    if (hint !== undefined) empty.appendChild(el("div", "mach-empty__hint")).textContent = hint;
+    if (resetText !== undefined) {
       const reset = el("button", "mach-toolbar__select-host");
       reset.type = "button";
-      reset.textContent = this.getLocaleText("clearFilters");
+      reset.textContent = resetText;
       reset.onclick = () => {
         this.rowModel.setFilterModel({});
         this.rowModel.setAdvancedFilterModel(null);
@@ -905,6 +930,7 @@ export class GridCore<TData = any> {
       if (!layoutApplied) {
         this.bodyRenderer.applyContainerSizes();
         this.bodyRenderer.updateRange(true);
+        this.bodyRenderer.syncColumnWindow();
       }
     } else if (request.cells) {
       this.bodyRenderer.refreshCells(request.cells === true ? undefined : request.cells);
@@ -938,27 +964,40 @@ export class GridCore<TData = any> {
     this.emit("displayedColumnsChanged", {});
   }
 
-  relayout(mode: "full" | "columns" | "content" | "resize" | "viewport" = "full", scope?: RefreshCellsParams): boolean {
+  relayout(mode: LayoutMode = "full", scope?: RefreshCellsParams): boolean {
     if (this.disposedState) return false;
     const viewportOnly = mode === "viewport";
     const full = viewportOnly || mode === "full";
     const startedAt = full ? this.performanceMonitor.start() : undefined;
-    if (full) this.refreshAriaState();
+    const fontRevision = this.columnSizing.fontRevision;
     const contentWidthChanged = mode !== "resize" && this.columnSizing.updateContentWidths(scope);
     if (mode === "content" && !contentWidthChanged) return false;
     const widthsChanged = this.columnModel.computeLayout(this.skeleton.measureViewportWidth());
     if (!full || widthsChanged) this.bodyRenderer.invalidateAllRowHeights();
-    if (full) this.skeleton.root.setAttribute("aria-colcount", String(this.columnModel.getOrderedVisible().length));
-    this.headerRenderer.applyLayout();
-    if (full) this.bodyRenderer.relayout(viewportOnly);
+    const geometryOnly = viewportOnly && !widthsChanged && !contentWidthChanged && fontRevision === this.columnSizing.fontRevision;
+    return this.renderLayout(mode, full, geometryOnly, startedAt);
+  }
+
+  private renderLayout(mode: LayoutMode, full: boolean, geometryOnly: boolean, startedAt?: number): boolean {
+    if (!geometryOnly) {
+      if (full) {
+        this.refreshAriaState();
+        this.skeleton.root.setAttribute("aria-colcount", String(this.columnModel.getOrderedVisible().length));
+      }
+      this.headerRenderer.applyLayout();
+    }
+    if (full) this.bodyRenderer.relayout(mode === "viewport", geometryOnly);
     else {
       this.bodyRenderer.applyContainerSizes();
       this.bodyRenderer.applyCellLayout();
       this.bodyRenderer.updateRange(true);
+      this.bodyRenderer.syncColumnWindow(mode !== "resize");
     }
     if (this.disposedState) return false;
-    this.pinnedRowsRenderer.applyLayout();
-    this.summaryRenderer.refresh(mode !== "resize");
+    if (!geometryOnly) {
+      this.pinnedRowsRenderer.applyLayout();
+      this.summaryRenderer.refresh(mode !== "resize");
+    }
     if (startedAt !== undefined) this.performanceMonitor.recordLayout(startedAt);
     return true;
   }
@@ -983,12 +1022,9 @@ export class GridCore<TData = any> {
 
   destroy(): void {
     if (this.disposedState) return;
-    if (this.stateSaveTimer) {
-      clearTimeout(this.stateSaveTimer);
-      this.stateSaveTimer = null;
-      this.persistGridState();
-    }
+    // The final save may call application code, including destroy().
     this.disposedState = true;
+    this.flushGridStateSave();
     this.cancelPendingInput();
     if (this.readyRafId) cancelAnimationFrame(this.readyRafId);
     this.readyRafId = 0;

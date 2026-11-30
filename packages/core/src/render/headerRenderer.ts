@@ -1,8 +1,8 @@
 import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "../services/column";
-import { ColumnGroup } from "../services/columnGroup";
+import type { ColumnGroup } from "../services/columnGroup";
 import type { PaneType } from "../services/columnModel";
-import { clamp, COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
+import { bindListeners, clamp, COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
 import { setRendererDestroyer, takeRendererDestroyer } from "./runtimeState";
 import { PANES } from "./skeleton";
 
@@ -41,9 +41,20 @@ interface GroupCell {
   group: ColumnGroup<any>;
   el: HTMLElement;
   pane: PaneType;
+  first: number;
+  lastExcl: number;
 }
 
 type HeaderComponentOutput = string | HTMLElement | { el: HTMLElement; destroy?: () => void } | null | undefined;
+interface ColumnWindow { first: number; lastExcl: number }
+interface PaneHeaders {
+  pane: PaneType;
+  leaves: HeaderCell[];
+  groups: GroupCell[];
+  rows: HTMLElement[][];
+  created: HeaderCell[];
+  createdGroups: GroupCell[];
+}
 
 const HEADER_CONTROL_SELECTOR = ".mach-header-resize, .mach-filter-btn, .mach-menu-btn, .mach-select-all";
 
@@ -66,77 +77,181 @@ export class HeaderRenderer {
   private groupCells: GroupCell[] = [];
   private centerFirst = 0;
   private centerLastExcl = Number.MAX_SAFE_INTEGER;
+  private windowOwners: HeaderCell[] = [];
+  private windowUpdateQueued = false;
+  private generation = 0;
+  private centerSource: readonly Column[] = [];
 
   constructor(private core: HeaderContext) {}
 
-  build(): void {
-    this.updateColumnWindowState();
+  build(range = this.core.columnModel.getCenterWindow()): void {
+    const generation = ++this.generation;
+    this.setWindowOwners([]);
     this.core.resizeService.cancelResize();
+    if (!this.isCurrent(generation)) return;
     this.clearCells(false);
+    if (!this.isCurrent(generation)) return;
     const model = this.core.columnModel;
-    const depth = model.getHeaderDepth();
-    this.core.skeleton.setHeaderRowCount(depth);
-
-    const activeCenter = new Set(model.getPaneColumns("center").slice(this.centerFirst, this.centerLastExcl));
-    const roots = model.getRootChildren();
-    const perRowHeight = this.core.gridOptions.headerHeight;
+    this.core.skeleton.setHeaderRowCount(model.getHeaderDepth());
     for (const pane of PANES) {
-      const rows = this.core.skeleton.headerRows[pane];
-      for (const row of rows) row.textContent = "";
-      const append = (children: (ColumnGroup<any> | Column<any>)[], level: number): void => {
-        const row = rows[Math.min(level, rows.length - 1)];
-        for (const child of children) {
-          if (child instanceof ColumnGroup) {
-            const count = this.leafCells.length;
-            append(child.children, level + 1);
-            if (this.leafCells.length === count) continue;
-            const cell = this.createGroupCell(child);
-            row.appendChild(cell);
-            this.groupCells.push({ group: child, el: cell, pane });
-          } else if (!child.hide && model.paneOf(child) === pane && (pane !== "center" || activeCenter.has(child))) {
-            const cell = this.createLeafCell(child, depth - level, perRowHeight);
-            row.appendChild(cell.el);
-            this.leafCells.push(cell);
-          }
-        }
-      };
-      append(roots, 0);
+      for (const row of this.core.skeleton.headerRows[pane]) row.replaceChildren();
     }
-
-    if (!this.core.gridOptions.suppressHeaderFocus) {
-      this.leafCells.forEach((cell, index) => {
-        cell.el.tabIndex = index === 0 ? 0 : -1;
-      });
-    }
-
-    this.applyLayout();
-    this.refreshSortIndicators();
-    this.refreshFilterIcons();
-    this.refreshSelectAllCheckbox();
+    this.renderPanes(PANES, range, model.getPaneColumns("center").slice(range.first, range.lastExcl), generation);
   }
 
-  updateColumnWindow(): void {
-    const previousFirst = this.centerFirst;
-    const previousLast = this.centerLastExcl;
-    this.updateColumnWindowState();
-    if (previousFirst !== this.centerFirst || previousLast !== this.centerLastExcl) this.build();
+  private refreshPresentation(created: readonly HeaderCell[], createdGroups: readonly GroupCell[], structural: boolean): void {
+    if (!this.core.gridOptions.suppressHeaderFocus) {
+      this.updateTabStop(this.leafCells.find(cell => cell.el.tabIndex === 0) ?? this.leafCells[0]);
+    }
+    if (structural) this.applyLayout();
+    else this.layoutCells(created, createdGroups);
+    this.refreshSortIndicators(created);
+    this.refreshFilterIcons(created);
+    this.refreshSelectAllCheckbox(created);
+  }
+
+  updateColumnWindow(first?: number, lastExcl?: number, releaseOwner = false): void {
+    if (this.core.isDisposed()) return;
+    if (first === undefined || lastExcl === undefined) {
+      const range = this.core.columnModel.getCenterWindow();
+      first = range.first;
+      lastExcl = range.lastExcl;
+    }
+    const source = this.core.columnModel.getPaneColumns("center");
+    if (source !== this.centerSource) return this.build({ first, lastExcl });
+    if (first === this.centerFirst && lastExcl === this.centerLastExcl && !releaseOwner &&
+      (this.windowOwners.length === 0 || this.windowOwners.every(cell => this.ownsCell(cell)))) return;
+    const generation = ++this.generation;
+    const columns = source.slice(first, lastExcl);
+    const needed = new Set(columns);
+    // Only native focus, one resize handle and one dragged source can outlive
+    // the viewport. Ordinary evicted headers never enter this bounded record.
+    const owners = this.leafCells.filter(cell => this.core.columnModel.paneOf(cell.column) === "center" &&
+      !needed.has(cell.column) && this.ownsCell(cell)).slice(0, 3);
+    if (owners.length) {
+      columns.push(...owners.map(cell => cell.column));
+      columns.sort((left, right) => this.core.columnModel.getFlatIndex(left.id) - this.core.columnModel.getFlatIndex(right.id));
+    }
+    this.renderPanes(["center"], { first, lastExcl }, columns, generation, owners);
+  }
+
+  private ownsCell(cell: HeaderCell): boolean {
+    return cell.el.contains(document.activeElement) || cell.el.classList.contains("mach-header-cell--dragging") ||
+      cell.el.querySelector(".mach-header-resize--active") !== null;
+  }
+
+  private setWindowOwners(owners: HeaderCell[]): void {
+    const wasActive = this.windowOwners.length > 0;
+    this.windowOwners = owners;
+    const active = owners.length > 0;
+    if (active === wasActive) return;
+    bindListeners(window, active, { pointerup: this.onWindowOwnerEnd, pointercancel: this.onWindowOwnerEnd });
+    bindListeners(this.core.skeleton.root, active, { focusout: this.onWindowOwnerEnd });
+  }
+
+  private onWindowOwnerEnd = (): void => {
+    if (this.windowUpdateQueued) return;
+    this.windowUpdateQueued = true;
+    queueMicrotask(() => {
+      this.windowUpdateQueued = false;
+      if (this.windowOwners.length && !this.core.isDisposed()) this.updateColumnWindow(undefined, undefined, true);
+    });
+  };
+
+  private isCurrent(generation: number, source?: readonly Column[]): boolean {
+    return generation === this.generation && !this.core.isDisposed() &&
+      (!source || this.core.columnModel.getPaneColumns("center") === source);
+  }
+
+  private collectPane(pane: PaneType, columns: readonly Column[], generation: number, source: readonly Column[]): PaneHeaders {
+    const previousLeaves = new Map(this.leafCells.map(cell => [cell.column, cell]));
+    const previousGroups = new Map(this.groupCells.filter(cell => cell.pane === pane).map(cell => [cell.group, cell]));
+    const plan: PaneHeaders = { pane, leaves: [], groups: [], rows: this.core.skeleton.headerRows[pane].map(() => []), created: [], createdGroups: [] };
+    const groups = new Set<ColumnGroup>();
+    const depth = this.core.columnModel.getHeaderDepth();
+    for (const column of columns) {
+      let cell = previousLeaves.get(column);
+      if (!cell) {
+        cell = this.createLeafCell(column, depth - column.level, this.core.gridOptions.headerHeight);
+        plan.created.push(cell);
+      }
+      // Column callbacks can regroup immediately while api.batch defers the next build.
+      if (!this.isCurrent(generation, source)) break;
+      plan.leaves.push(cell);
+      plan.rows[column.level].push(cell.el);
+      let level = column.level - 1;
+      for (let group = column.parentGroup; group && !groups.has(group); group = group.parent, level--) {
+        groups.add(group);
+        let current = previousGroups.get(group);
+        if (!current) {
+          current = this.createGroupCell(group, pane);
+          if (!current) continue;
+          plan.createdGroups.push(current);
+        }
+        plan.groups.push(current);
+        plan.rows[level].push(current.el);
+      }
+    }
+    return plan;
+  }
+
+  private renderPanes(panes: readonly PaneType[], range: ColumnWindow, center: readonly Column[], generation: number, owners?: HeaderCell[]): void {
+    const source = this.core.columnModel.getPaneColumns("center");
+    const plans = new Map<PaneType, PaneHeaders>();
+    const created: HeaderCell[] = [];
+    const createdGroups: GroupCell[] = [];
+    for (const pane of panes) {
+      const plan = this.collectPane(pane, pane === "center" ? center : this.core.columnModel.getPaneColumns(pane), generation, source);
+      plans.set(pane, plan);
+      created.push(...plan.created);
+      createdGroups.push(...plan.createdGroups);
+      if (!this.isCurrent(generation, source)) {
+        for (const cell of created) this.destroyCell(cell, false);
+        return;
+      }
+    }
+    if (owners) this.setWindowOwners(owners);
+    const before = this.leafCells;
+    const groups = this.groupCells;
+    this.leafCells = PANES.flatMap(pane => plans.get(pane)?.leaves ?? before.filter(cell => this.core.columnModel.paneOf(cell.column) === pane));
+    this.groupCells = PANES.flatMap(pane => plans.get(pane)?.groups ?? groups.filter(cell => cell.pane === pane));
+    this.centerFirst = range.first;
+    this.centerLastExcl = range.lastExcl;
+    this.centerSource = source;
+    const retained = new Set(this.leafCells);
+    const evicted = before.filter(cell => !retained.has(cell));
+    const retainedGroups = new Set(this.groupCells);
+    for (const cell of evicted) cell.el.remove();
+    for (const cell of groups) if (!retainedGroups.has(cell)) cell.el.remove();
+    // Ownership changes before callbacks: reentrant clear/dispose cannot claim
+    // an evicted instance twice or wipe a newer renderer tree.
+    for (const cell of evicted) this.destroyCell(cell, false);
+    if (!this.isCurrent(generation, source)) return;
+    for (const plan of plans.values()) {
+      this.placePane(plan, generation, source);
+      if (!this.isCurrent(generation, source)) return;
+    }
+    this.refreshPresentation(created, createdGroups, panes.length === PANES.length);
+  }
+
+  private placePane(plan: PaneHeaders, generation: number, source: readonly Column[]): void {
+    plan.rows.forEach((cells, index) => {
+      const row = this.core.skeleton.headerRows[plan.pane][index];
+      let cursor = row.firstElementChild;
+      for (const cell of cells) {
+        if (!this.isCurrent(generation, source)) return;
+        // Drag indicators belong to the pointer service, not to this renderer.
+        while (cursor && !cursor.classList.contains("mach-header-cell")) cursor = cursor.nextElementSibling;
+        if (cell === cursor) cursor = cell.nextElementSibling;
+        else row.insertBefore(cell, cursor);
+      }
+    });
   }
 
   /** Only currently rendered headers inside the requested pane can own a drag. */
   getCellElement(colId: string, pane: PaneType): HTMLElement | null {
     const container = this.core.skeleton.headerRowContainers[pane];
     return this.leafCells.find(cell => cell.column.id === colId && container.contains(cell.el))?.el ?? null;
-  }
-
-  private updateColumnWindowState(): void {
-    const model = this.core.columnModel;
-    const columns = model.getPaneColumns("center");
-    const viewport = this.core.skeleton.bodyViewports.center;
-    const range = columns.length > 20
-      ? model.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
-      : { first: 0, lastExcl: columns.length };
-    this.centerFirst = range.first;
-    this.centerLastExcl = range.lastExcl;
   }
 
   private createLeafCell(column: Column, rowSpan: number, perRowHeight: number): HeaderCell {
@@ -263,25 +378,39 @@ export class HeaderRenderer {
     });
   }
 
-  private createGroupCell(group: ColumnGroup<any>): HTMLElement {
+  private createGroupCell(group: ColumnGroup, pane: PaneType): GroupCell | undefined {
+    const model = this.core.columnModel;
+    // A pane group is created from a visible leaf. Structural changes rebuild its bounds.
+    const leaves = group.getLeafColumns().filter(column => !column.hide && model.paneOf(column) === pane);
+    if (leaves.length === 0) return;
+    const first = model.getFlatIndex(leaves[0].id) - model.getPaneOffset(pane);
     const cellEl = el("div", "mach-header-cell mach-header-cell--group");
     if (group.groupId) cellEl.dataset.groupId = group.groupId;
     cellEl.setAttribute("role", "columnheader");
+    cellEl.setAttribute("aria-colspan", String(leaves.length));
+    cellEl.style.height = `${this.core.gridOptions.headerHeight}px`;
     applyHeaderClass(cellEl, group.def.headerClass);
     const labelEl = el("span", "mach-header-label mach-header-label--group");
     labelEl.textContent = group.headerName;
     cellEl.appendChild(labelEl);
-    return cellEl;
+    return { group, el: cellEl, pane, first, lastExcl: first + leaves.length };
   }
 
   applyLayout(): void {
+    this.layoutCells(this.leafCells, this.groupCells);
+    const widths = this.core.columnModel.paneWidths;
+    for (const pane of PANES) {
+      for (const row of this.core.skeleton.headerRows[pane]) row.style.width = `${widths[pane].totalWidth()}px`;
+    }
+    this.core.skeleton.setPaneWidths(widths.left.totalWidth(), widths.right.totalWidth());
+  }
+
+  private layoutCells(leaves: readonly HeaderCell[], groups: readonly GroupCell[]): void {
     const model = this.core.columnModel;
     for (const pane of PANES) {
-      const rows = this.core.skeleton.headerRows[pane];
       const offsets = model.paneWidths[pane];
       const paneStart = model.getPaneOffset(pane);
-      const perRowHeight = this.core.gridOptions.headerHeight;
-      for (const cell of this.leafCells) {
+      for (const cell of leaves) {
         if (model.paneOf(cell.column) !== pane) continue;
         const index = model.getFlatIndex(cell.column.id);
         cell.el.style.width = `${cell.column.currentWidth}px`;
@@ -289,21 +418,13 @@ export class HeaderRenderer {
         cell.el.setAttribute("aria-colindex", String(index + 1));
       }
 
-      for (const gc of this.groupCells) {
-        if (gc.pane !== pane) continue;
-        const leaves = gc.group.getLeafColumns().filter(column => !column.hide && model.paneOf(column) === pane);
-        if (leaves.length === 0) continue;
-        const first = model.getFlatIndex(leaves[0].id) - paneStart;
-        const left = offsets.offsetAt(first);
-        gc.el.style.left = `${left}px`;
-        gc.el.style.width = `${offsets.offsetAt(first + leaves.length) - left}px`;
-        gc.el.style.height = `${perRowHeight}px`;
-        gc.el.setAttribute("aria-colspan", String(leaves.length));
-      }
-
-      for (const row of rows) row.style.width = `${offsets.totalWidth()}px`;
     }
-    this.core.skeleton.setPaneWidths(model.paneWidths.left.totalWidth(), model.paneWidths.right.totalWidth());
+    for (const { el, pane, first, lastExcl } of groups) {
+      const offsets = model.paneWidths[pane];
+      const left = offsets.offsetAt(first);
+      el.style.left = `${left}px`;
+      el.style.width = `${offsets.offsetAt(lastExcl) - left}px`;
+    }
   }
 
   private onHeaderKeyDown(e: KeyboardEvent, column: Column): void {
@@ -380,17 +501,24 @@ export class HeaderRenderer {
       target = this.leafCells.find((cell) => cell.column.id === column.id);
     }
     if (!target) return;
-    for (const cell of this.leafCells) cell.el.tabIndex = cell === target ? 0 : -1;
+    this.updateTabStop(target);
     target.el.focus({ preventScroll: true });
+  }
+
+  private updateTabStop(target?: HeaderCell): void {
+    for (const cell of this.leafCells) {
+      const tabIndex = cell === target ? 0 : -1;
+      if (cell.el.tabIndex !== tabIndex) cell.el.tabIndex = tabIndex;
+    }
   }
 
   private canResizeColumn(column: Column): boolean {
     return this.core.gridOptions.enableColumnResize && column.resizable;
   }
 
-  refreshSortIndicators(): void {
+  refreshSortIndicators(cells: readonly HeaderCell[] = this.leafCells): void {
     const model = this.core.columnModel.getSortModel();
-    for (const hc of this.leafCells) {
+    for (const hc of cells) {
       const idx = model.findIndex((s) => s.colId === hc.column.id);
       if (idx >= 0) {
         const dir = model[idx].direction;
@@ -407,9 +535,9 @@ export class HeaderRenderer {
     }
   }
 
-  refreshFilterIcons(): void {
+  refreshFilterIcons(cells: readonly HeaderCell[] = this.leafCells): void {
     const fm = this.core.rowModel.getFilterModel();
-    for (const hc of this.leafCells) {
+    for (const hc of cells) {
       if (!hc.filterBtn) continue;
       const active = fm[hc.column.id] != null;
       hc.filterBtn.classList.toggle("mach-filter-btn--active", active);
@@ -418,8 +546,8 @@ export class HeaderRenderer {
     }
   }
 
-  refreshSelectAllCheckbox(): void {
-    for (const hc of this.leafCells) {
+  refreshSelectAllCheckbox(cells: readonly HeaderCell[] = this.leafCells): void {
+    for (const hc of cells) {
       if (!hc.selectAllEl) continue;
       const { all, some } = this.core.selectionService.getSelectAllState();
       hc.selectAllEl.checked = all;
@@ -428,21 +556,26 @@ export class HeaderRenderer {
   }
 
   destroy(): void {
+    this.generation++;
+    this.setWindowOwners([]);
     this.clearCells(true);
   }
 
   private clearCells(destroying: boolean): void {
-    for (const cell of this.leafCells) {
-      const destroy = takeRendererDestroyer(cell.el);
-      if (!destroy) continue;
-      try {
-        destroy();
-      } catch (error) {
-        if (destroying) console.error("[mach-table] headerComponent destroy error", error);
-        else this.core.reportError(error, "headerComponent.destroy", { colId: cell.column.id });
-      }
-    }
+    const cells = this.leafCells;
     this.leafCells = [];
     this.groupCells = [];
+    for (const cell of cells) this.destroyCell(cell, destroying);
+  }
+
+  private destroyCell(cell: HeaderCell, destroying: boolean): void {
+    const destroy = takeRendererDestroyer(cell.el);
+    if (!destroy) return;
+    try {
+      destroy();
+    } catch (error) {
+      if (destroying) console.error("[mach-table] headerComponent destroy error", error);
+      else this.core.reportError(error, "headerComponent.destroy", { colId: cell.column.id });
+    }
   }
 }

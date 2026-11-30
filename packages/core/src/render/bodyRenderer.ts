@@ -61,6 +61,9 @@ interface RowSlot {
   detailRow?: HTMLElement;
 }
 
+// A set lists entering columns. Booleans denote a full change or an unchanged window.
+type CenterWindowChange = boolean | ReadonlySet<string>;
+
 interface RowLayoutState {
   autoHeightColumns: Column[];
   positionedCount: number;
@@ -137,6 +140,7 @@ export class BodyRenderer {
   private rangeDragging = false;
   private centerSource?: Column[];
   private centerColumns: Column[] = [];
+  private centerSpanStarts: number[] = [];
   private centerFirst = 0;
   private centerLastExcl = 0;
   private centerHasSpans = false;
@@ -228,7 +232,6 @@ export class BodyRenderer {
     this.lastLogicalScrollTop = logicalTop;
     if (horizontalChanged) {
       sk.headerRowContainers.center.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
-      this.core.headerRenderer.updateColumnWindow();
       this.core.pinnedRowsRenderer.onScrollLeft(scrollLeft);
     }
     if (verticalChanged) {
@@ -236,10 +239,10 @@ export class BodyRenderer {
     }
     this.core.tooltipService.hide();
     this.updateRange(false, horizontalChanged);
-    if (verticalChanged) this.core.rowModel.checkInfiniteScroll(this.renderedRowEndExclusive - 1);
+    if (horizontalChanged) this.syncColumnWindow();
+    if (verticalChanged && !this.core.isDisposed()) this.core.rowModel.checkInfiniteScroll(this.renderedRowEndExclusive - 1);
   }
 
-  private lastMinRowHeight = 0;
   private rowHeightCache = new WeakMap<RowNode<any>, number>();
   private dirtyHeightNodes = new Set<RowNode<any>>();
   private rowLayoutSignature = "";
@@ -251,7 +254,7 @@ export class BodyRenderer {
   private textPadding = 0;
   private singleLineHeight = 0;
 
-  applyContainerSizes(): void {
+  applyContainerSizes(): boolean {
     const sk = this.core.skeleton;
     const contentWidth = this.core.columnModel.paneWidths.center.totalWidth();
     const displayed = this.core.rowModel.getDisplayedRows();
@@ -261,6 +264,7 @@ export class BodyRenderer {
     this.applyDomLayoutHeight(totalHeight);
     this.applyRowContainerDimensions(contentWidth, totalHeight);
     sk.root.setAttribute("aria-rowcount", String(layout.rowCount + sk.getHeaderRowCount()));
+    return layout.variable;
   }
 
   private resolveRowLayout(displayedCount: number): RowLayoutState {
@@ -294,7 +298,8 @@ export class BodyRenderer {
 
   private syncRowSizeIndex(displayed: RowNode<any>[], layout: RowLayoutState): void {
     if (!layout.variable) {
-      this.resetFixedRowSizes(layout);
+      if (this.rowSizes.length > 0) this.rowSizes.reset([], () => layout.rowHeight);
+      this.completeRowSizeSync(layout);
       return;
     }
     if (layout.signature !== this.rowLayoutSignature || this.rowSizes.length !== layout.positionedCount) {
@@ -313,17 +318,9 @@ export class BodyRenderer {
     this.completeRowSizeSync(layout);
   }
 
-  private resetFixedRowSizes(layout: RowLayoutState): void {
-    if (this.rowSizes.length > 0) this.rowSizes.reset([], () => layout.rowHeight);
-    this.rowLayoutSignature = layout.signature;
-    this.dirtyHeightNodes.clear();
-    this.lastMinRowHeight = layout.rowHeight;
-  }
-
   private completeRowSizeSync(layout: RowLayoutState): void {
     this.rowLayoutSignature = layout.signature;
     this.dirtyHeightNodes.clear();
-    this.lastMinRowHeight = this.rowSizes.minimumSize() || layout.rowHeight;
   }
 
   private totalRowLayoutHeight(layout: RowLayoutState): number {
@@ -543,16 +540,36 @@ export class BodyRenderer {
 
   private retainedLayoutFocus?: { cell: Element; rowId?: string };
 
-  relayout(retainNativeFocus = false): void {
-    this.applyContainerSizes();
+  relayout(retainNativeFocus = false, geometryOnly = false): void {
+    const variable = this.applyContainerSizes();
+    const reuse = geometryOnly && !variable;
+    if (!reuse) this.layoutPool();
+    const previousFocus = this.retainedLayoutFocus;
+    const focusedCell = retainNativeFocus && document.activeElement?.closest<HTMLElement>(".mach-cell");
+    this.retainedLayoutFocus = focusedCell ? { cell: focusedCell, rowId: focusedCell.parentElement?.dataset.id } : undefined;
+    try {
+      this.updateRange(!reuse, reuse);
+    } finally {
+      this.retainedLayoutFocus = previousFocus;
+    }
+    this.syncColumnWindow();
+    if (this.core.isDisposed()) return;
+    this.refreshOverlays();
+  }
+
+  syncColumnWindow(updateHeader = true): void {
+    if (this.core.isDisposed()) return;
+    if (updateHeader) this.core.headerRenderer.updateColumnWindow(this.centerFirst, this.centerLastExcl);
+    this.core.pinnedRowsRenderer.updateColumnWindow(this.centerFirst, this.centerLastExcl);
+    this.core.summaryRenderer.updateColumnWindow(this.centerFirst, this.centerLastExcl, this.lastScrollLeft);
+  }
+
+  private layoutPool(): void {
     const viewport = this.core.skeleton.bodyViewports.center;
     const rowHeight = this.core.gridOptions.rowHeight;
-    let minRowHeight = rowHeight;
+    let minRowHeight = Math.min(rowHeight, this.rowSizes.minimumSize() || rowHeight);
     if (this.core.gridOptions.masterDetail) {
       minRowHeight = Math.min(minRowHeight, this.core.gridOptions.detailRowHeight);
-    }
-    if (this.lastMinRowHeight > 0) {
-      minRowHeight = Math.min(minRowHeight, this.lastMinRowHeight);
     }
     const visible = Math.ceil(viewport.clientHeight / Math.max(1, minRowHeight));
     const rawNeeded = this.expandsWithRows
@@ -563,16 +580,6 @@ export class BodyRenderer {
     this.updateCenterWindow();
     if (needed > this.rowPoolItems.length) this.growPool(needed);
     this.applyCellLayout();
-    const previousFocus = this.retainedLayoutFocus;
-    const focusedCell = retainNativeFocus && document.activeElement?.closest<HTMLElement>(".mach-cell");
-    this.retainedLayoutFocus = focusedCell ? { cell: focusedCell, rowId: focusedCell.parentElement?.dataset.id } : undefined;
-    try {
-      this.updateRange(true, false);
-    } finally {
-      this.retainedLayoutFocus = previousFocus;
-    }
-    if (this.core.isDisposed()) return;
-    this.refreshOverlays();
   }
 
   private growPool(needed: number): void {
@@ -621,11 +628,13 @@ export class BodyRenderer {
     return cell;
   }
 
-  private reconcileCenterCells(columns: Column[]): void {
+  private reconcileCenterCells(columns: Column[], entering?: Set<string>): boolean {
     // Every pooled row shares the same center window. Compute reuse and removal once.
-    const previous = new Map(this.centerColumns.map((column, index) => [column.id, index]));
+    const current = this.centerColumns;
+    const previous = new Map(current.map((column, index) => [column.id, index]));
     const positions = columns.map(column => {
       const index = previous.get(column.id);
+      if (index === undefined) entering?.add(column.id);
       previous.delete(column.id);
       return index;
     });
@@ -635,9 +644,7 @@ export class BodyRenderer {
       if (!row || !cells) continue;
       for (const index of previous.values()) {
         const cell = cells[index];
-        if (slot.index >= 0) this.core.editingService.releaseCell(slot.index, cell.dataset.colId ?? "", cell);
-        cleanupCellContent(this.core, cell);
-        cell.remove();
+        if (!this.removeCenterCell(slot.index, cell, current)) return false;
       }
       // Moving a retained DOM node can blur a mounted editor inside it.
       let before = row.firstElementChild;
@@ -649,6 +656,21 @@ export class BodyRenderer {
         return cell;
       });
     }
+    return true;
+  }
+
+  private removeCenterCell(rowIndex: number, cell: HTMLElement, window: Column[]): boolean {
+    // Editor and renderer cleanup can replace the pool or destroy the grid.
+    if (rowIndex >= 0) this.core.editingService.releaseCell(rowIndex, cell.dataset.colId ?? "", cell);
+    if (!this.ownsCenterWindow(window)) return false;
+    cleanupCellContent(this.core, cell);
+    if (!this.ownsCenterWindow(window)) return false;
+    cell.remove();
+    return this.ownsCenterWindow(window);
+  }
+
+  private ownsCenterWindow(window: Column[]): boolean {
+    return this.centerColumns === window && !this.core.isDisposed();
   }
 
   rebuildPool(): void {
@@ -681,13 +703,13 @@ export class BodyRenderer {
     this.rowPoolItems.length = size;
   }
 
-  applyCellLayout(): void {
-    const variableHeights = this.hasVariableRowHeights();
-    for (const pane of PANES) {
-      const columns = this.activePaneColumns(pane);
-      const lefts = this.paneColumnLefts(pane, columns);
-      this.layoutPoolPane(pane, columns, lefts, variableHeights);
+  applyCellLayout(entering?: ReadonlySet<string>): void {
+    if (entering) {
+      if (entering.size) this.layoutPoolPane("center", undefined, entering);
+      return;
     }
+    const height = this.hasVariableRowHeights() ? undefined : `${this.core.gridOptions.rowHeight}px`;
+    for (const pane of PANES) this.layoutPoolPane(pane, height);
     this.applyDetailRowHeight();
   }
 
@@ -695,32 +717,35 @@ export class BodyRenderer {
     return this.core.gridOptions.masterDetail || this.core.gridOptions.getRowHeight != null || this.hasAnyAutoHeight;
   }
 
-  private paneColumnLefts(pane: PaneType, columns: Column[]): number[] {
+  private paneColumnGeometry(pane: PaneType, entering?: ReadonlySet<string>) {
     const model = this.core.columnModel;
     const offsets = model.paneWidths[pane];
     const start = model.getPaneOffset(pane);
-    return columns.map(column => offsets.offsetAt(model.getFlatIndex(column.id) - start));
+    const geometry: { position: number; left: string; width: string; ariaColIndex: string }[] = [];
+    this.activePaneColumns(pane).forEach((column, position) => {
+      if (entering && !entering.has(column.id)) return;
+      const index = model.getFlatIndex(column.id);
+      geometry.push({
+        position, left: `${offsets.offsetAt(index - start)}px`, width: `${column.currentWidth}px`, ariaColIndex: String(index + 1)
+      });
+    });
+    return geometry;
   }
 
-  private layoutPoolPane(
-    pane: PaneType,
-    columns: readonly Column[],
-    lefts: number[],
-    variableHeights: boolean
-  ): void {
+  private layoutPoolPane(pane: PaneType, height?: string, entering?: ReadonlySet<string>): void {
+    const geometry = this.paneColumnGeometry(pane, entering);
     for (const slot of this.rowPoolItems) {
       const cells = slot.cells[pane];
       const row = slot.rows[pane];
       if (!cells || !row) continue;
-      if (!variableHeights) row.style.height = `${this.core.gridOptions.rowHeight}px`;
-      const count = Math.min(columns.length, cells.length);
-      for (let index = 0; index < count; index++) {
-        const column = columns[index];
-        const cell = cells[index];
+      if (height !== undefined) row.style.height = height;
+      for (const { position, left, width, ariaColIndex } of geometry) {
+        const cell = cells[position];
+        if (!cell) break;
         // 合并宽度由 renderPaneCells 更新；临时收窄会触发 WebKit 原生焦点滚动。
-        if (!cell.hasAttribute("aria-colspan")) cell.style.width = `${column.currentWidth}px`;
-        cell.style.left = `${lefts[index]}px`;
-        cell.setAttribute("aria-colindex", String(this.core.columnModel.getFlatIndex(column.id) + 1));
+        if (!cell.hasAttribute("aria-colspan")) cell.style.width = width;
+        cell.style.left = left;
+        cell.setAttribute("aria-colindex", ariaColIndex);
       }
     }
   }
@@ -731,26 +756,45 @@ export class BodyRenderer {
     for (const slot of this.rowPoolItems) slot.detailRow?.style.setProperty("--mach-detail-h", height);
   }
 
-  private updateCenterWindow(): boolean {
-    const viewport = this.core.skeleton.bodyViewports.center;
+  private updateCenterWindow(trackEntering = false): CenterWindowChange {
     const model = this.core.columnModel;
     const cols = model.getPaneColumns("center");
-    const { first, lastExcl } = cols.length > 20
-      ? model.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth, 2)
-      : { first: 0, lastExcl: cols.length };
-    if (cols === this.centerSource && first === this.centerFirst && lastExcl === this.centerLastExcl) return false;
-    // An earlier span can reach the window. Only span-capable prefix columns need a slot.
-    const window = cols.slice(first, lastExcl);
-    const next = first > 0
-      ? cols.slice(0, first).filter((column) => column.colDef.colSpan != null).concat(window)
-      : window;
-    if (this.rowPoolItems.length > 0) this.reconcileCenterCells(next);
+    const { first, lastExcl } = model.getCenterWindow();
+    const sameColumns = cols === this.centerSource;
+    if (sameColumns && first === this.centerFirst && lastExcl === this.centerLastExcl) return false;
+    const spans = sameColumns ? this.centerSpanStarts : this.indexSpanStarts(cols);
+    const hasSpans = (spans[0] ?? Infinity) < lastExcl;
+    // Spans can change visibility and geometry of retained cells.
+    const entering = trackEntering && sameColumns && !this.centerHasSpans && !hasSpans ? new Set<string>() : undefined;
+    const next = this.columnsInWindow(cols, spans, first, lastExcl);
+    if (this.rowPoolItems.length > 0 && !this.reconcileCenterCells(next, entering)) return false;
     this.centerSource = cols;
     this.centerColumns = next;
+    this.centerSpanStarts = spans;
     this.centerFirst = first;
     this.centerLastExcl = lastExcl;
-    this.centerHasSpans = next.some((column) => column.colDef.colSpan != null);
-    return true;
+    this.centerHasSpans = hasSpans;
+    return entering ?? true;
+  }
+
+  private indexSpanStarts(columns: readonly Column[]): number[] {
+    const starts: number[] = [];
+    columns.forEach((column, index) => {
+      if (column.colDef.colSpan != null) starts.push(index);
+    });
+    return starts;
+  }
+
+  private columnsInWindow(columns: Column[], spans: readonly number[], first: number, lastExcl: number): Column[] {
+    const visible = columns.slice(first, lastExcl);
+    if ((spans[0] ?? Infinity) >= first) return visible;
+    // A span may enter the window from a hidden column to its left.
+    const prefix: Column[] = [];
+    for (const index of spans) {
+      if (index >= first) break;
+      prefix.push(columns[index]);
+    }
+    return prefix.concat(visible);
   }
 
   /** The pooled row window, including its bounded virtualization buffer. */
@@ -787,8 +831,9 @@ export class BodyRenderer {
     this.rowOffset = offset;
     const rowCount = this.core.rowModel.getDisplayedRowCount();
     const buffer = this.core.gridOptions.rowBuffer;
-    const colWindowChanged = checkColumnWindow && this.updateCenterWindow();
-    if (colWindowChanged) this.applyCellLayout();
+    const colWindowChanged = checkColumnWindow && this.updateCenterWindow(true);
+    if (this.core.isDisposed()) return false;
+    if (colWindowChanged) this.applyCellLayout(colWindowChanged === true ? undefined : colWindowChanged);
 
     if (rowCount === 0) {
       for (const slot of this.rowPoolItems) this.hideSlot(slot);
@@ -835,7 +880,7 @@ export class BodyRenderer {
     }
   }
 
-  private renderVirtualRange(first: number, lastExcl: number, force: boolean, columnsChanged: boolean): void {
+  private renderVirtualRange(first: number, lastExcl: number, force: boolean, columnsChanged: CenterWindowChange): void {
     const needed = lastExcl - first;
     // Data changes can grow the visible range without a container resize.
     if (needed > this.rowPoolItems.length) {
@@ -847,7 +892,10 @@ export class BodyRenderer {
       const slot = this.rowPoolItems[i % this.rowPoolItems.length];
       if (!slot || !node) continue;
       if (!force && slot.index === i && slot.nodeId === node.id) {
-        if (columnsChanged && slot.kind === "master") this.renderPaneCells(slot, node, "center");
+        if (columnsChanged && slot.kind === "master") {
+          if (columnsChanged === true) this.renderPaneCells(slot, node, "center");
+          else if (columnsChanged.size) this.refreshPaneCells(slot, node, "center", columnsChanged, false);
+        }
         continue;
       }
       this.assignSlot(slot, i, node);

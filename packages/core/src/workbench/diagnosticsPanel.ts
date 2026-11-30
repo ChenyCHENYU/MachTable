@@ -30,12 +30,12 @@ export function mountDiagnostics<TData>(host: HTMLElement, options: DiagnosticsO
         列数: diagnostic.columnCount, 已选行: diagnostic.selectedRowCount, 待保存行: diagnostic.dirtyRowCount, 数据模式: diagnostic.infinite ? "远程" : "本地" })) {
         overview.append(element("dt", undefined, label), element("dd", undefined, String(value)));
       }
-      panel.body.append(overview, section("活动扩展", diagnostic.activeFeatures.length ? printable(diagnostic.activeFeatures) : "无活动扩展"),
-        section("性能与调度快照", printable({ performance: diagnostic.performance, updates: diagnostic.updates })));
+      panel.body.append(overview, section("活动扩展", element("pre", undefined,
+        diagnostic.activeFeatures.length ? printable(diagnostic.activeFeatures) : "无活动扩展")),
+        section("性能与调度快照", element("pre", undefined, printable({ performance: diagnostic.performance, updates: diagnostic.updates }))));
       renderOption();
       renderRules();
-      const errors = element("section", "mach-diagnostics__section");
-      errors.append(element("h3", undefined, `最近错误（${diagnostic.recentErrors.length}）`));
+      const errors = section(`最近错误（${diagnostic.recentErrors.length}）`);
       for (const error of diagnostic.recentErrors) {
         errors.append(element("p", "mach-review__issue", `${error.code} · ${error.source} · ${error.message}`));
       }
@@ -44,10 +44,8 @@ export function mountDiagnostics<TData>(host: HTMLElement, options: DiagnosticsO
       panel.status.textContent = "公开诊断 API 手动快照；未提供来源时显示未知。";
       // Repair only focus lost by our body rebuild; host-owned external focus wins.
       if (focused && document.activeElement === document.body) {
-        const label = focused.getAttribute("aria-label");
-        const replacement = panel.body.contains(focused) ? focused : label
-          ? [...panel.body.querySelectorAll<HTMLElement>("[aria-label]")].find(node => node.getAttribute("aria-label") === label) : null;
-        (replacement ?? panel.root).focus();
+        if (panel.body.contains(focused)) focused.focus();
+        else focusControl(panel.body, focused.getAttribute("aria-label") ?? "", panel.root);
       }
     },
     destroy(): void {
@@ -61,8 +59,8 @@ export function mountDiagnostics<TData>(host: HTMLElement, options: DiagnosticsO
   };
 
   function renderOption(): void {
-    const root = element("section", "mach-diagnostics__section");
-    root.append(element("h3", undefined, "配置来源"), select("配置项", OPTIONS.map((value) => ({ value, label: value })), optionKey, (value) => { optionKey = value; handle.refresh(); focusControl(panel.body, "配置项"); }));
+    const root = section("配置来源", select("配置项", OPTIONS.map((value) => ({ value, label: value })), optionKey,
+      value => { optionKey = value; handle.refresh(); focusControl(panel.body, "配置项"); }));
     try {
       const explanation = options.explain?.(optionKey);
       const value: unknown = explanation ? explanation.value : options.api.getOption(optionKey as keyof GridOptions<TData>);
@@ -77,8 +75,7 @@ export function mountDiagnostics<TData>(host: HTMLElement, options: DiagnosticsO
   }
 
   function renderRules(): void {
-    const root = element("section", "mach-diagnostics__section");
-    root.append(element("h3", undefined, "记录行为与条件行样式解释"));
+    const root = section("记录行为与条件行样式解释");
     const input = element("input", "mach-workbench__input");
     input.setAttribute("aria-label", "检查记录 ID");
     input.value = rowId;
@@ -118,9 +115,9 @@ function renderInspection(inspection: GridRowInspection): HTMLElement {
   return root;
 }
 
-function section(title: string, content: string): HTMLElement {
+function section(title: string, ...content: HTMLElement[]): HTMLElement {
   const root = element("section", "mach-diagnostics__section");
-  root.append(element("h3", undefined, title), element("pre", undefined, content));
+  root.append(element("h3", undefined, title), ...content);
   return root;
 }
 

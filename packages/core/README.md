@@ -8,6 +8,8 @@ MachTable 的框架无关 TypeScript Core，零运行时依赖。提供行列双
 
 `list` 提供序号、列筛选、列设置与列宽调整；`detail` 保留序号、默认只读和纯文字表头，关闭分页并按内容收起，表体超过 330px 后使用虚拟滚动。表内筛选无匹配时，默认空态提供清除筛选；业务自定义空态优先。
 
+宽表可直接组合 `pinnedTopRowData`、`pinnedBottomRowData` 和 `showSummary`。固定行与合计使用正文的列窗口，横滚时复用窗口内的固定行控件和已计算的合计。见[固定行与合计](https://github.com/ChenyCHENYU/MachTable/blob/v0.42.6/docs/recipes/pinned-rows.md)。
+
 跨行合并适合有界小跨度，当前应将 `rowBuffer` 配置为不小于最大合并行数。超过缓冲的大跨度尚未提供跨窗口锚点保留；边界与配置见[列定义](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/col-def.md)。
 
 ```bash

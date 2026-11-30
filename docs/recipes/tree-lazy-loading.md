@@ -43,7 +43,8 @@ onTreeChildrenLoadFailed: ({ rowId, error }) => telemetry.capture(error, { rowId
 
 ## 生命周期保证
 
-- `api.rows.setData()`、切换数据集和 `api.destroy()` 会中止仍在进行的子级请求。
+- 强制重试、删除父节点、`api.rows.setData()` 和 `api.destroy()` 会中止旧子级请求；旧调用的 Promise 及时返回 `[]`，无需等待加载器完成。
+- 加载器应把 `signal` 传给请求库以停止底层工作。旧请求的迟到结果和异常不会写入新子树，也不会发出过期的失败通知。
 - 同一节点的并发加载共享 Promise，避免双击造成重复请求。
 - 强制重试在新数据成功后才替换旧子树；失败不会写入半棵树。
 - 子树替换后重新建立索引和选择状态，展开、筛选、虚拟滚动继续使用稳定 ID。

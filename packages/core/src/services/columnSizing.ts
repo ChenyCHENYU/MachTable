@@ -5,6 +5,7 @@ import type { RefreshCellsParams } from "../types/api";
 import { formatCellValueWith } from "../render/cellContent";
 import { statusEntry } from "../lib/columnStatus";
 import { el } from "../lib/dom";
+import type { RowNode } from "../types/row";
 
 /** @internal 每表实例缓存测量结果；只取已加载数据，绝不为测宽请求远程行或挂载 renderer。 */
 export class ColumnSizing {
@@ -22,25 +23,33 @@ export class ColumnSizing {
       this.needsContentMeasure = this.needsHeaderMeasure = true;
       scope = undefined;
     }
-    let rows = this.needsContentMeasure ? this.sampleRows() : undefined;
-    const sampleChanged = !!rows && sampleIntersects(rows, scope);
+    const contentInvalidated = this.needsContentMeasure;
+    let rows: RowNode[] | undefined;
+    let sampleChanged: boolean | undefined;
     const columns = scope?.columns && new Set(scope.columns);
     let changed = false;
     for (const column of this.core.columnModel.getOrderedVisible()) {
-      // 表头工具会独立变化，无需为它重跑正文 formatter。
-      if (this.needsHeaderMeasure || column.minWidth == null) {
-        const minWidth = this.headerWidth(column);
-        changed = column.minWidth !== minWidth || changed;
-        column.minWidth = minWidth;
-      }
-      if (shouldMeasureContent(column, sampleChanged, columns)) {
-        const width = this.measureColumnWidth(column, rows ??= this.sampleRows());
-        changed = width !== column.contentWidth || changed;
-        column.contentWidth = width;
-      }
+      changed = this.updateHeaderWidth(column) || changed;
+      if (!canMeasureContent(column, contentInvalidated, columns)) continue;
+      // Fixed and unrelated columns never allocate or inspect a sample.
+      rows ??= this.sampleRows();
+      sampleChanged ??= contentInvalidated && sampleIntersects(rows, scope);
+      if (!sampleChanged && column.contentWidth != null) continue;
+      const width = this.measureColumnWidth(column, rows);
+      changed = width !== column.contentWidth || changed;
+      column.contentWidth = width;
     }
     this.needsContentMeasure = this.needsHeaderMeasure = false;
     if (changed) this.core.columnModel.preserveWidths = false;
+    return changed;
+  }
+
+  /** Header tools can change independently of body formatters. */
+  private updateHeaderWidth(column: Column): boolean {
+    if (!this.needsHeaderMeasure && column.minWidth != null) return false;
+    const minWidth = this.headerWidth(column);
+    const changed = minWidth !== column.minWidth;
+    column.minWidth = minWidth;
     return changed;
   }
 
@@ -59,7 +68,7 @@ export class ColumnSizing {
     return changed;
   }
 
-  private sampleRows() {
+  sampleRows() {
     const nodes = this.core.rowModel.getAllNodes();
     const count = Math.min(nodes.length, 100);
     return Array.from({ length: count }, (_, index) =>
@@ -94,13 +103,10 @@ export class ColumnSizing {
   }
 }
 
-function isContentSized(column: Column): boolean {
+function canMeasureContent(column: Column, invalidated: boolean, columns?: ReadonlySet<string>): boolean {
   const { width, autoWidth } = column.colDef;
-  return column.manualWidth == null && width == null && autoWidth !== false && !column.hasCheckbox && !column.isDetailToggle;
-}
-
-function shouldMeasureContent(column: Column, sampleChanged: boolean, columns?: ReadonlySet<string>): boolean {
-  return isContentSized(column) && (column.contentWidth == null || (sampleChanged && (!columns || columns.has(column.id))));
+  return column.manualWidth == null && width == null && autoWidth !== false && !column.hasCheckbox && !column.isDetailToggle &&
+    (column.contentWidth == null || (invalidated && columns?.has(column.id) !== false));
 }
 
 function sampleIntersects(rows: { id: string; rowIndex: number }[], scope?: RefreshCellsParams): boolean {

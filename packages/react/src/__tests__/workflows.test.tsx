@@ -39,6 +39,7 @@ describe("React B-side workflows", () => {
     const removeListener = vi.fn();
     const onSaveSuccess = vi.fn();
     const onSaveError = vi.fn();
+    const node = { rowIndex: 2 };
     const api = {
       isDestroyed: () => false,
       on: vi.fn(() => removeListener),
@@ -52,7 +53,7 @@ describe("React B-side workflows", () => {
         markSaved: vi.fn(),
         startCell: vi.fn(() => true)
       },
-      rows: { getById: vi.fn().mockReturnValue({ rowIndex: 2 }) },
+      rows: { getById: vi.fn().mockReturnValue(node), getAt: vi.fn().mockReturnValue(node) },
       view: { scrollToRow: vi.fn() }
     };
     const table = {

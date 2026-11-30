@@ -199,6 +199,13 @@ export class ColumnModel {
     return this.columnsByPane[pane];
   }
 
+  getCenterWindow(): { first: number; lastExcl: number } {
+    const lastExcl = this.columnsByPane.center.length;
+    if (lastExcl <= 20) return { first: 0, lastExcl };
+    const viewport = this.core.skeleton.bodyViewports.center;
+    return this.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth);
+  }
+
   getPaneOffset(pane: PaneType): number {
     if (pane === "left") return 0;
     return this.columnsByPane.left.length + (pane === "right" ? this.columnsByPane.center.length : 0);

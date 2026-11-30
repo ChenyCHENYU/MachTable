@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGrid, LOCALE_EN } from "../index";
 import type { GridApi, ColDef } from "../index";
+import { GridCore } from "../core/gridCore";
 
 interface Row {
   id: string;
@@ -254,6 +255,93 @@ describe("row span", () => {
 });
 
 describe("summary footer", () => {
+  it("reuses the column window and all-column results across pixel scrolling", () => {
+    const host = createHost();
+    const centerColumns: ColDef<Row>[] = Array.from({ length: 60 }, (_, index) => ({
+      colId: `c${index}`, field: "score", headerName: "Q", width: 80
+    }));
+    const columnDefs: ColDef<Row>[] = [
+      { colId: "left", field: "score", width: 88, pinned: "left" }, ...centerColumns,
+      { colId: "right", field: "score", width: 88, pinned: "right" }
+    ];
+    const summaryMethod = vi.fn(({ colId, values }: { colId: string; values: unknown[] }) => `${colId}: ${values[0]}`);
+    const grid = new GridCore<Row>(host, {
+      rowKey: "id", pagination: false, rowNumber: false, columnLayout: "normal", showSummary: true,
+      columnDefs, rowData: [{ id: "one", name: "a", score: 3 }], summaryMethod
+    });
+    try {
+      const viewport = grid.skeleton.bodyViewports.center;
+      Object.defineProperties(viewport, { clientWidth: { value: 640 }, clientHeight: { value: 300 } });
+      summaryMethod.mockClear();
+      grid.api.view.refreshLayout();
+      expect(summaryMethod.mock.calls.map(([params]) => params.colId)).toEqual(columnDefs.map(column => column.colId));
+      summaryMethod.mockClear();
+
+      viewport.scrollLeft = 1610;
+      grid.bodyRenderer.syncScroll();
+      const center = host.querySelector(".mach-footer-row--center")!;
+      const cells = center.querySelectorAll<HTMLElement>(".mach-footer-cell");
+      expect(cells).toHaveLength(13);
+      expect(cells[0].textContent).toBe("c18: 3");
+      expect(cells[0].style.left).toBe("1440px");
+      expect(cells[0].getAttribute("aria-colindex")).toBe("20");
+      expect(host.querySelector<HTMLElement>(".mach-footer-row--right")?.style.width).toBe("88px");
+
+      viewport.scrollLeft = 1612;
+      grid.bodyRenderer.syncScroll();
+      expect((center.firstElementChild as HTMLElement).style.transform).toBe("translateX(-1612px)");
+      expect(center.querySelector(".mach-footer-cell")).toBe(cells[0]);
+      expect(summaryMethod).not.toHaveBeenCalled();
+
+      grid.api.rows.setData([{ id: "two", name: "b", score: 7 }]);
+      expect(center.textContent).toContain("c18: 7");
+      expect(summaryMethod).toHaveBeenCalledTimes(columnDefs.length);
+
+      grid.api.updateOptions({ showSummary: false });
+      expect((center.parentElement as HTMLElement).style.display).toBe("none");
+      viewport.scrollLeft = 2410;
+      grid.bodyRenderer.syncScroll();
+      grid.api.updateOptions({ showSummary: true });
+      expect((center.firstElementChild as HTMLElement).style.transform).toBe("translateX(-2410px)");
+      expect(center.querySelector(".mach-footer-cell")?.textContent).toBe("c28: 7");
+    } finally {
+      grid.destroy();
+      host.remove();
+    }
+  });
+
+  it.each(["narrower schema", "same column count", "destroy"] as const)("retains summary ownership across %s inside its callback", async action => {
+    const host = createHost();
+    let change = false;
+    const calculated: string[] = [];
+    const next: ColDef<Row>[] = action === "narrower schema" ? [{ field: "dept" }] : [{ field: "dept" }, { field: "id" }];
+    const api = createGrid<Row>(host, {
+      rowKey: "id", rowNumber: false, pagination: false, showSummary: true,
+      columnDefs: [{ field: "name" }, { field: "score" }], rowData: [{ id: "1", name: "n", dept: "d", score: 3 }],
+      summaryMethod: ({ colId }) => {
+        calculated.push(colId);
+        if (change) {
+          change = false;
+          if (action === "destroy") api.destroy();
+          else api.columns.setDefinitions(next);
+        }
+        return `summary:${colId}`;
+      }
+    });
+    try {
+      await api.whenReady();
+      calculated.length = 0;
+      change = true;
+      api.view.refreshLayout();
+      const fields = action === "destroy" ? [] : next.map(column => column.field!);
+      expect(calculated).toEqual(["name", ...fields]);
+      expect(Array.from(host.querySelectorAll(".mach-footer-cell"), cell => cell.textContent)).toEqual(fields.map(field => `summary:${field}`));
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("renders summary values per column", () => {
     const host = createHost();
     const api: GridApi<Row> = createGrid<Row>(host, {
@@ -886,6 +974,46 @@ describe("locale", () => {
     api.filtering.setModel(null);
     expect(filterBtn.title).toBe("Name · Filter");
     api.destroy();
+  });
+
+  it("keeps a filter open when its own dropdown covers the filter trigger", async () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name", filter: "text" }], rowData: [{ id: "1", name: "a" }]
+    });
+    const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    try {
+      const anchor = host.querySelector<HTMLButtonElement>(".mach-filter-btn")!;
+      anchor.click();
+      const panel = document.querySelector<HTMLElement>(".mach-filter-panel")!;
+      const trigger = panel.querySelector<HTMLButtonElement>(".mach-filter-select-trigger")!;
+      vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 10, width: 20 }));
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 100, width: 20 }));
+      trigger.click();
+      const option = document.querySelector<HTMLButtonElement>(".mach-filter-listbox [role=option]")!;
+      let headerHit: Element = option;
+      const hitTest = vi.fn((x: number) => x === 20 ? headerHit : trigger);
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hitTest });
+
+      anchor.parentElement!.dispatchEvent(new Event("transitionend", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(32);
+      expect(hitTest).toHaveBeenCalledWith(20, 0);
+      expect(panel.isConnected).toBe(true);
+      expect(option.isConnected).toBe(true);
+
+      headerHit = host;
+      window.dispatchEvent(new Event("resize"));
+      await vi.advanceTimersByTimeAsync(32);
+      expect(panel.isConnected).toBe(false);
+      expect(option.isConnected).toBe(false);
+    } finally {
+      api.destroy();
+      host.remove();
+      if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+      vi.useRealTimers();
+    }
   });
 
   it("keeps numeric, string and null set-filter values distinct", () => {

@@ -1,7 +1,10 @@
 import { bindDismissListeners, bindListeners, mountPortal, positionAnchoredPortal, unmountThemedPortal } from "./dom";
 
 /** Only open surfaces follow scrolling, resizing and the host dialog's transition. */
-export function trackAnchoredPortal(panel: HTMLElement, anchor: HTMLElement, position: () => void, close: () => void): () => void {
+export function trackAnchoredPortal(
+  panel: HTMLElement, anchor: HTMLElement, position: () => void, close: () => void,
+  containsChild?: (target: Node) => boolean
+): () => void {
   position();
   let frame = 0;
   const schedule = (event: Event) => {
@@ -12,7 +15,8 @@ export function trackAnchoredPortal(panel: HTMLElement, anchor: HTMLElement, pos
       position();
       const { left, top, width, height } = anchor.getBoundingClientRect();
       const hit = document.elementFromPoint?.(left + width / 2, top + height / 2);
-      if (hit !== undefined && !anchor.contains(hit)) close();
+      // An upward-opening child can legitimately overlap the parent's trigger.
+      if (hit !== undefined && !anchor.contains(hit) && !(hit && containsChild?.(hit))) close();
     });
   };
   const viewport = { scroll: schedule, resize: schedule, transitionend: schedule };
@@ -29,7 +33,7 @@ export function openAnchoredDialog(
 ): (restoreFocus?: boolean) => void {
   mountPortal(panel, anchor, root);
   const position = () => positionAnchoredPortal(panel, anchor, 4, true);
-  const stop = track ? trackAnchoredPortal(panel, anchor, position, close) : position();
+  const stop = track ? trackAnchoredPortal(panel, anchor, position, close, containsChild) : position();
   const pointer = (event: MouseEvent) => {
     const target = event.target as Node;
     if (!anchor.contains(target) && !panel.contains(target) && !containsChild(target)) close();

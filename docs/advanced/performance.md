@@ -5,7 +5,7 @@
 | 机制 | 说明 |
 | --- | --- |
 | 行虚拟化 | 行池复用（`index % poolSize` 槽位 + `index+nodeId` 双校验），滚动只更新变化的行；自动高度表大幅缩减时回收多余槽位 |
-| 列虚拟化 | 超过 20 列自动启用。表头、正文和固定行共用宽度索引与二分窗口定位（±2 列缓冲），像素横滚无需重新累计前方列宽。正文为可能跨入视口的合并锚点保留槽位 |
+| 列虚拟化 | 中心区超过 20 列时，表头、正文、固定行和合计行共用列宽索引与列窗口（两列缓冲）。正文额外保留可能跨入窗口的合并锚点。合计按完整列模型计算，横滚复用已计算的结果 |
 | 变高行索引 | Fenwick 树维护高度与偏移；单行变化 O(log n) 更新、O(log n) 定位，无需重建完整前缀数组 |
 | 字段依赖投影 | 在资源预算内保存普通活动字段的标量基线，无关事务可跳过排序、过滤和分组；超预算、相关字段变化与不可证明依赖走完整重算 |
 | 超大滚动坐标 | 普通布局超 16000000px 时压缩物理滚动轴，逻辑行高与 API 定位保持不变，不按总行数分配空白 DOM |
@@ -14,7 +14,7 @@
 | 范围缓存 | 框选坐标帧内缓存（8 个变更点失效），高亮零额外分配 |
 | Renderer 原地刷新 | 同一行/列/renderer 优先调用 `refresh(params)`；Vue/React 更新现有组件 root，失败才安全重建 |
 | 原子更新调度 | `api.batch()` 合并列/行池/布局/数据/脏单元格/固定行/合计/overlay；诊断公开请求与合并次数 |
-| 合计与列宽 | 同一批数据如果触发内容测宽，只刷新一次正文与合计。拖拽预览只更新几何，松手后使用最终列宽计算一次合计，取消则恢复初始列宽的结果 |
+| 合计与列宽 | 同一批数据如果触发内容测宽，只刷新一次正文与合计。拖拽预览只更新几何，分组表头复用分区内的列边界。松手后使用最终列宽计算一次合计，取消则恢复初始列宽的结果 |
 | 有界性能诊断 | 最近 120 次渲染/布局/模型窗口，公开 P95、长帧、DOM 范围和可用 JS 堆指标；所有表格共享一个 Long Tasks Observer |
 | 布局隔离与释放 | Root/Row 使用 `contain: layout style`，销毁时主动释放行池、几何缓存、Worker、Observer 和请求 |
 
@@ -128,13 +128,13 @@ pnpm test:stability
 
 ## 发布体积预算
 
-`pnpm check:size` 在构建后检查 gzip 消费体积；`pnpm check:release-artifacts` 检查解压产物并阻止 sourcemap 进入 npm 发布包。CI/本地 `pnpm verify` 使用相同门槛；下表由 `scripts/bundle-budgets.mjs` 生成，`pnpm check:budgets` 阻止文档与实际门禁漂移：
+`pnpm check:size` 测量入口及其静态依赖的实际 gzip 字节，同一门槛内每个共享文件计一次，同时测量默认消费入口重新打包后的大小。`pnpm check:release-artifacts` 检查解压产物和发布包中的 sourcemap。CI 和本地 `pnpm verify` 使用相同门槛，下表由 `scripts/bundle-budgets.mjs` 生成，`pnpm check:budgets` 校验实际门槛与文档一致。
 
 <!-- bundle-budgets:start -->
 <!-- Generated from scripts/bundle-budgets.mjs; run node scripts/check-budget-docs.mjs --write. -->
 | 产物 / 真实消费入口 | gzip 上限 |
 | --- | ---: |
-| Core ESM | 90 KiB (92160 bytes) |
+| Core ESM | 92.5 KiB (94720 bytes) |
 | Optional Worker | 8 KiB (8192 bytes) |
 | Optional business policies (Core + adapters) | 2 KiB (2048 bytes) |
 | Vue ESM artifacts | 11.25 KiB (11520 bytes) |
@@ -150,7 +150,7 @@ pnpm test:stability
 | Optional import planning | 4 KiB (4096 bytes) |
 | Workbench CSS | 3 KiB (3072 bytes) |
 | Server-side CSS | 1 KiB (1024 bytes) |
-| Core createGrid consumer | 81.25 KiB (83200 bytes) |
+| Core createGrid consumer | 83.75 KiB (85760 bytes) |
 | Vue initial adapter | 6.75 KiB (6912 bytes) |
 | Vue B-side workflows | 5 KiB (5120 bytes) |
 | Vue optional editors | 3 KiB (3072 bytes) |
