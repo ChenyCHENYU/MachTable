@@ -107,6 +107,12 @@ export default defineMachTableConfig({
 
 用 `grid-class-name` 为单表绑定项目样式，再覆写 `--mach-*` 主题变量。行高和表头高度通过 `rowHeight` / `headerHeight` 配置。详见[主题与密度](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/advanced/theming.md)。
 
+```vue
+<MachTable :header-tooltips="{ orderWeight: '客户订单确认的重量（吨）' }" />
+```
+
+说明按 `field` 匹配，缺项时按 `colId` 匹配。可绑定来自应用字典的响应式文本映射，单列 `headerTooltip` 优先。
+
 ## 同页主表与多张明细
 
 ```vue

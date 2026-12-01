@@ -11,7 +11,7 @@
 | `headerName` | `string` | `field` | 表头文本 |
 | `align` | `"left" \| "center" \| "right"` | `"center"` | 单元格内容默认居中；可按列显式覆盖为左对齐或右对齐 |
 | `headerAlign` | `"left" \| "center" \| "right"` | 跟随 `align` | 表头文本对齐（独立于单元格） |
-| `headerTooltip` | `string` | — | 表头 title 提示 |
+| `headerTooltip` | `string` | — | 单列原生 title 提示，优先于表级 `headerTooltips`；空字符串关闭该列说明 |
 | `headerClass` | `string \| string[]` | — | 表头附加类名 |
 | `headerComponent` | `(p) => string \| HTMLElement \| { el, destroy }` | — | 自定义表头内容 |
 

@@ -1,5 +1,12 @@
 # @agile-team/mach-table
 
+## 0.42.7
+
+### Patch Changes
+
+- 通过 `headerTooltips` 一次配置表头说明。按字段或列 ID 匹配，支持异步更新、标题悬停和键盘聚焦。说明与列工具共用表格主题，适配弹窗和虚拟表头。已有单列 `headerTooltip` 继续优先。
+- 分组表头空白处可穿透，跨层独立表头可正确接收鼠标悬停、点击和拖宽。
+
 ## 0.42.6
 
 ### Patch Changes

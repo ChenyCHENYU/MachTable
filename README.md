@@ -250,6 +250,16 @@ const summary = summarizeRows(rows, {
 
 ## 有统一差异时再配置一次
 
+### 表头说明
+
+```vue
+<MachTable :header-tooltips="{ orderWeight: '客户订单确认的重量（吨）' }" />
+```
+
+说明按 `field` 匹配，缺项时按 `colId` 匹配。可直接传应用字典或接口转成的文本映射，单列 `headerTooltip` 可覆盖。React 和 Core 使用 `headerTooltips`。详见[表格配置](./docs/api/grid-options.md#呈现辅助信息与安全)。
+
+### 主题与场景
+
 标准主表和小明细已内置。项目希望统一主题、密度或明细上限时，再使用一个可选配置文件：
 
 ```ts

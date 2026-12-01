@@ -37,7 +37,7 @@ const OPTION_KEYS_BY_KIND = {
   ],
   "object": [
     "defaultColDef", "columnTypes", "advancedFilterModel", "aggFuncs", "components",
-    "actionPolicy", "initialState", "locale", "rowDragPolicy", "datasource"
+    "actionPolicy", "initialState", "locale", "rowDragPolicy", "datasource", "headerTooltips"
   ],
   "unknown": [
     "rowKey", "error", "overlayNoRowsTemplate", "overlayLoadingTemplate",

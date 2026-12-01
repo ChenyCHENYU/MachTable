@@ -690,6 +690,10 @@ export class GridApiImpl<TData = any> {
       if (!options.enableRangeSelection) this.clearRangeSelection();
     }
     copyOptions(options, resolved, ["tooltipComponent"], true);
+    if (hasOwnOption(options, "headerTooltips") && options.headerTooltips !== resolved.headerTooltips) {
+      resolved.headerTooltips = options.headerTooltips;
+      this.core.tooltipService.refreshHeaders();
+    }
     const tooltipDelay = normalizeFinite(options.tooltipShowDelay, 0);
     if (tooltipDelay !== undefined) resolved.tooltipShowDelay = tooltipDelay;
     copyOptions(options, resolved, ["flashCells"]);

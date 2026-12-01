@@ -165,14 +165,17 @@ interface GridPersistenceOptions {
 | `overlayLoadingTemplate` / `overlayNoRowsTemplate` / `overlayErrorTemplate` | `OverlayTemplate` | 内置 | 文本、HTMLElement 或工厂 |
 | `allowUnsafeOverlayHtml` | `boolean` | `false` | 仅对完全可信静态 HTML 开启 |
 | `suppressNoRowsOverlay` | `boolean` | `false` | 关闭空状态 |
-| `tooltipComponent` | `(params) => string \| HTMLElement` | 原生 title | 自定义 Tooltip |
-| `tooltipShowDelay` | `number` | `600` | Tooltip 延迟 |
+| `headerTooltips` | `Readonly<Record<string, string>>` | — | 按 `field`（缺项时按 `colId`）配置表头说明 |
+| `tooltipComponent` | `(params) => string \| HTMLElement` | 原生 title | 自定义单元格提示 |
+| `tooltipShowDelay` | `number` | `600` | 表头和单元格自定义提示的鼠标悬停延迟（毫秒） |
 | `watermark` | `boolean \| WatermarkConfig` | `false` | Canvas 平铺水印 |
 | `showSummary` | `boolean` | `false` | 底部合计行 |
 | `summaryMethod` | `(params) => string` | 行数 | 每列合计文本 |
 | `statusBar` | `boolean \| StatusBarConfig` | `false` | 行数、选择数和范围聚合状态栏 |
 
 Overlay 字符串默认按纯文本渲染。富内容优先返回 HTMLElement，避免将服务端或用户输入交给 HTML 渲染。
+
+`headerTooltips` 匹配字段键，`headerName` 可自由翻译或加单位。只有匹配到非空说明的叶列表头在标题悬停或键盘聚焦时显示提示。显式 `ColDef.headerTooltip` 优先，空字符串可关闭单列说明。接口或字典加载完后直接替换说明对象，Core 可使用 `api.updateOptions({ headerTooltips })`。说明支持纯文本和换行，更新时无需重建列定义。异名键在应用中映射成表格字段。
 
 ## 国际化、可访问性与扩展
 

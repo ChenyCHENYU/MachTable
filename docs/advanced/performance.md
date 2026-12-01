@@ -134,7 +134,7 @@ pnpm test:stability
 <!-- Generated from scripts/bundle-budgets.mjs; run node scripts/check-budget-docs.mjs --write. -->
 | 产物 / 真实消费入口 | gzip 上限 |
 | --- | ---: |
-| Core ESM | 92.5 KiB (94720 bytes) |
+| Core ESM | 93.25 KiB (95488 bytes) |
 | Optional Worker | 8 KiB (8192 bytes) |
 | Optional business policies (Core + adapters) | 2 KiB (2048 bytes) |
 | Vue ESM artifacts | 11.25 KiB (11520 bytes) |
@@ -150,7 +150,7 @@ pnpm test:stability
 | Optional import planning | 4 KiB (4096 bytes) |
 | Workbench CSS | 3 KiB (3072 bytes) |
 | Server-side CSS | 1 KiB (1024 bytes) |
-| Core createGrid consumer | 83.75 KiB (85760 bytes) |
+| Core createGrid consumer | 84.5 KiB (86528 bytes) |
 | Vue initial adapter | 6.75 KiB (6912 bytes) |
 | Vue B-side workflows | 5 KiB (5120 bytes) |
 | Vue optional editors | 3 KiB (3072 bytes) |
@@ -166,6 +166,8 @@ pnpm test:stability
 | xlsx 原有导出依赖图 | 80000 |
 | Core 可选能力新增依赖图 | 350000 |
 <!-- bundle-budgets:end -->
+
+0.42.7 的表头说明增加了共享浮层、键盘说明及取消逻辑。与 0.42.6 的同配置归档相比，Core ESM gzip 增加 775 B，`createGrid` 默认入口增加 752 B，两项上限各增加 0.75 KiB。没有配置说明时不绑定表头提示事件。配置后由容器统一处理，读取文案不扫描列或行。
 
 日常只验证运行时代码可执行 `pnpm build:runtime`，跳过耗时的声明汇总；正式包必须执行 `pnpm build:release`，保留 `.d.ts` 但不发布约占旧包 70% 解压空间的 `.map`。项目仍使用 tsup + esbuild：当前瓶颈是 TypeScript 声明汇总，不是 JS 打包，因此没有为了工具潮流迁移到 tsdown。
 

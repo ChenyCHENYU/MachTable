@@ -27,6 +27,7 @@ type HeaderContext = Pick<
   | "rowModel"
   | "selectionService"
   | "skeleton"
+  | "tooltipService"
 >;
 
 interface HeaderCell {
@@ -86,6 +87,7 @@ export class HeaderRenderer {
 
   build(range = this.core.columnModel.getCenterWindow()): void {
     const generation = ++this.generation;
+    this.core.tooltipService.dismissHeader();
     this.setWindowOwners([]);
     this.core.resizeService.cancelResize();
     if (!this.isCurrent(generation)) return;
@@ -121,6 +123,7 @@ export class HeaderRenderer {
     if (source !== this.centerSource) return this.build({ first, lastExcl });
     if (first === this.centerFirst && lastExcl === this.centerLastExcl && !releaseOwner &&
       (this.windowOwners.length === 0 || this.windowOwners.every(cell => this.ownsCell(cell)))) return;
+    this.core.tooltipService.dismissHeader();
     const generation = ++this.generation;
     const columns = source.slice(first, lastExcl);
     const needed = new Set(columns);

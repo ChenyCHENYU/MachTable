@@ -228,6 +228,7 @@ const OPTIONAL_OPTION_KEYS = [
   "summaryMethod",
   "datasource",
   "getRowHeight",
+  "headerTooltips",
   "tooltipComponent",
   "getContextMenuItems",
   "initialState",

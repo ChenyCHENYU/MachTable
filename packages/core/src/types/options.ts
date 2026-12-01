@@ -337,6 +337,8 @@ export interface GridOptions<TData = any> extends EventHandlers<TData> {
   suppressClipboard?: boolean;
   contextMenu?: boolean;
   getContextMenuItems?: (params: import("./params").ContextMenuParams<TData>) => import("./params").ContextMenuItem[] | null;
+  /** Plain-text header descriptions keyed by field (or column ID when no field entry exists). */
+  headerTooltips?: Readonly<Record<string, string>>;
   tooltipComponent?: (params: import("./params").TooltipParams<TData>) => string | HTMLElement;
   tooltipShowDelay?: number;
   flashCells?: boolean;
@@ -466,6 +468,7 @@ export interface ResolvedGridOptions<TData = any> extends EventHandlers<TData> {
   suppressClipboard: boolean;
   contextMenu: boolean;
   getContextMenuItems?: (params: import("./params").ContextMenuParams<TData>) => import("./params").ContextMenuItem[] | null;
+  headerTooltips?: GridOptions<TData>["headerTooltips"];
   tooltipComponent?: (params: import("./params").TooltipParams<TData>) => string | HTMLElement;
   tooltipShowDelay: number;
   flashCells: boolean;

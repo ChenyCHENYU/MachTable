@@ -318,11 +318,14 @@
 .mach-header-row {
   position: absolute;
   left: 0;
+  /* An empty part of a lower row must not cover a leaf that spans it. */
+  pointer-events: none;
 }
 
 .mach-header-row .mach-header-cell {
   position: absolute;
   top: 0;
+  pointer-events: auto;
 }
 
 .mach-header-cell--group {
@@ -2282,6 +2285,12 @@
   box-shadow: var(--mach-shadow);
   pointer-events: none;
   word-break: break-word;
+}
+
+.mach-tooltip--header {
+  max-width: min(320px, calc(100vw - 16px));
+  pointer-events: auto;
+  white-space: pre-line;
 }
 
 .mach-cell--flash {

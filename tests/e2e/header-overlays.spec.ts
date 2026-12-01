@@ -3,17 +3,17 @@ import { resolve } from "node:path";
 
 const core = resolve(import.meta.dirname, "../../packages/core");
 
-async function expectAnchored(panel: Locator, trigger: Locator): Promise<void> {
+async function expectAnchored(panel: Locator, trigger: Locator, minGap = 1): Promise<void> {
   await expect(panel).toBeVisible();
   const anchor = (await trigger.boundingBox())!;
   const box = (await panel.boundingBox())!;
   expect(Math.abs(box.x - anchor.x)).toBeLessThan(3);
   const gap = box.y > anchor.y ? box.y - anchor.y - anchor.height : anchor.y - box.y - box.height;
-  expect(gap).toBeGreaterThanOrEqual(1);
+  expect(gap).toBeGreaterThanOrEqual(minGap);
   expect(gap).toBeLessThan(8);
 }
 
-async function openGridDialog(page: Page, short = false, bodyMenus = false): Promise<Locator> {
+async function openGridDialog(page: Page, short = false, bodyMenus = false, headerHelp = false): Promise<Locator> {
   await page.setViewportSize({ width: 920, height: short ? 400 : 600 });
   const url = "http://127.0.0.1:4173/__header-overlays";
   await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
@@ -28,10 +28,11 @@ async function openGridDialog(page: Page, short = false, bodyMenus = false): Pro
       const dialog = document.querySelector('dialog');
       dialog.showModal();
       const markAction = (action) => () => { dialog.dataset.action = action; };
+      const extra = Array.from({ length: ${headerHelp ? 48 : short ? 12 : 0} }, (_, i) => ({ field: 'id', colId: 'extra-' + i, width: 130 }));
       window.testGrid = createGrid(document.getElementById('grid'), {
         rowData: [{ id: 'B' }, { id: 'A' }],
         columnDefs: [{ field: 'id', headerName: '炉号', width: 160, filter: 'text' },
-          ...Array.from({ length: ${short ? 12 : 0} }, (_, i) => ({ field: 'id', colId: 'extra-' + i, width: 130 })),
+          ...(${headerHelp} ? [{ headerName: '检测记录', children: extra }] : extra),
           ...(${bodyMenus} ? ['menu', 'drawer'].map(overflow => ({
             ...actionsColumn({ max: 0, overflow, width: 72, moreLabel: overflow, drawerTitle: '行操作',
               actions: [{ label: '编辑炉号', onClick: markAction(overflow) }] }),
@@ -39,6 +40,7 @@ async function openGridDialog(page: Page, short = false, bodyMenus = false): Pro
           })) : [])],
         contextMenu: ${bodyMenus},
         getContextMenuItems: () => [{ label: '查阅', action: markAction('context') }, { label: '打开', action: markAction('open') }],
+        headerTooltips: ${headerHelp} ? { id: '炉号用于关联炉次和检测记录' } : undefined,
         tooltipComponent: ${bodyMenus} ? ({ value }) => '炉号 ' + value : undefined,
         tooltipShowDelay: 0,
         columnMenu: true, pagination: false
@@ -117,6 +119,46 @@ test("short modal column settings leave the button usable and follow horizontal 
   await body.evaluate((node) => { node.scrollLeft = 450; });
   await expect(menu).toHaveCount(0);
   await expect(dialog).toBeVisible();
+});
+
+test("header descriptions use one modal tooltip and leave column tools in control", async ({ page }) => {
+  const dialog = await openGridDialog(page, true, false, true);
+  const header = dialog.locator('.mach-header-cell[data-col-id="id"]');
+  const label = header.locator(".mach-header-label");
+  const tooltip = dialog.getByRole("tooltip");
+  await label.hover();
+  await expect(tooltip).toHaveText("炉号用于关联炉次和检测记录");
+  await expect(page.getByRole("tooltip")).toHaveCount(1);
+  await expectAnchored(tooltip, header, -1);
+
+  const filter = header.locator(".mach-filter-btn");
+  await filter.hover();
+  await expect(tooltip).toHaveCount(0);
+  await filter.click();
+  await expect(dialog.locator(".mach-filter-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog.locator(".mach-filter-panel")).toHaveCount(0);
+
+  await dialog.locator('.mach-header-cell[data-col-id="extra-0"]').evaluate(node => {
+    (node as HTMLElement).focus({ preventScroll: true });
+  });
+  await page.keyboard.press("ArrowLeft");
+  await expect(header).toBeFocused();
+  await expect(tooltip).toHaveText("炉号用于关联炉次和检测记录");
+  await expect(header).toHaveAttribute("aria-describedby", /^mach-header-tip/);
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(header).toBeFocused();
+  await header.press("Enter");
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+
+  await header.evaluate(node => (node as HTMLElement).blur());
+  await label.hover();
+  await expect(tooltip).toBeVisible();
+  await dialog.locator(".mach-body-viewport--scroll").evaluate(node => { node.scrollLeft = 900; });
+  await expect(header).toHaveCount(0);
+  await expect(tooltip).toHaveCount(0);
 });
 
 test("column drag preview stays with the pointer inside a scaled native modal", async ({ page }) => {

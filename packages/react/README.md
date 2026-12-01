@@ -75,6 +75,8 @@ import machTableConfig from "@/config/mach-table.config";
 
 用 `gridClassName` 为单表绑定项目样式，再覆写 `--mach-*` 主题变量。行高和表头高度通过 `rowHeight` / `headerHeight` 配置。详见[主题与密度](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/advanced/theming.md)。
 
+使用 `headerTooltips={{ orderWeight: "客户订单确认的重量（吨）" }}` 配置表头说明。按 `field` 匹配，缺项时按 `colId` 匹配，单列 `headerTooltip` 优先。异步文案更新时替换对象即可。
+
 接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽与筛选策略沿用表格列默认值。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。
 
 编辑、粘贴、清空和填充复用已有列与整行校验。`useMachTableEditing()` 隔离重挂载或数据替换前的保存结果、错误和冲突；查询工作流在 StrictMode 下保留 `immediate: false`，重复设置相同搜索值不会重新请求。
