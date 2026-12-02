@@ -57,6 +57,32 @@ describe("remote cache operation boundaries", () => {
     expect(api.rows.getCacheSnapshot().cachedBlockCount).toBe(4);
   });
 
+  it("prioritizes newly loaded visible values over an offscreen cache sample", async () => {
+    const window = vi.spyOn(BodyRenderer.prototype, "getRenderedRowRange").mockReturnValue({ first: 0, lastExcl: 1 });
+    const { api, core } = grid({
+      datasourceRowCount: 500,
+      blockSize: 50,
+      maxBlocksInCache: 8,
+      columnDefs: [{ field: "amount", valueFormatter: ({ value }) => value === 303 ? "正常长度的炉次物耗说明" : String(value) }],
+      datasource: {
+        getRows({ startRow, endRow, onSuccess }) {
+          onSuccess(Array.from({ length: endRow - startRow }, (_, offset) => ({
+            id: String(startRow + offset), amount: startRow + offset
+          })), 500);
+        }
+      }
+    });
+    await api.rows.ensureLoaded(0, 300);
+    const before = core.columnModel.getColumn("amount")!.contentWidth;
+    window.mockReturnValue({ first: 302, lastExcl: 316 });
+    await api.rows.ensureLoaded(300, 350);
+    const sample = core.columnSizing.sampleRows();
+    expect(sample.length).toBeLessThanOrEqual(100);
+    expect(sample.find(row => row.id === "303")?.data?.amount).toBe(303);
+    expect(sample.some(row => row.loading)).toBe(false);
+    expect(core.columnModel.getColumn("amount")!.contentWidth).toBeGreaterThan(before!);
+  });
+
   it("bounds retained windows and returns to the configured budget when they are released", async () => {
     const cache = new RemoteBlockCache<number>(1);
     const load = (index: number) => cache.load(index, async () => ({ rows: [index] }));

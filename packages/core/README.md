@@ -48,6 +48,8 @@ api.destroy();
 
 用 `className` 为单表绑定项目样式，再覆写 `--mach-*` 主题变量。行高和表头高度通过 `rowHeight` / `headerHeight` 配置。详见[主题与密度](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/advanced/theming.md)。
 
+普通列省略 `width` 时会测量表头和有界的已加载数据。当前页优先取样，宽表保留自然列宽，空间足够时可按比例铺满。数值、文本和业务列类型默认居中，必要时按列设置 `align` 或 `headerAlign`。
+
 表头说明通过 `headerTooltips: { orderWeight: "客户订单确认的重量（吨）" }` 一次配置。按 `field` 查找，缺项时按 `colId` 查找，单列 `headerTooltip` 优先。异步取得文案后，通过 `api.updateOptions({ headerTooltips })` 更新。
 
 接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽与筛选策略沿用表格列默认值。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。

@@ -249,20 +249,19 @@ export class GridApiImpl<TData = any> {
 
   sizeColumnsToFit(width?: number): void {
     if (this.core.isDisposed()) return;
-    const visible = this.core.columnModel.getOrderedVisible();
+    const model = this.core.columnModel;
+    const visible = model.getOrderedVisible();
     const cols = visible.filter(col => col.pinned === null && !col.colDef.suppressSizeToFit);
     if (cols.length === 0) return;
     const target = width ?? this.core.skeleton.measureViewportWidth();
     if (!Number.isFinite(target) || target <= 0) return;
     const fixedWidth = visible.reduce((sum, col) =>
       sum + (col.pinned !== null || col.colDef.suppressSizeToFit ? col.currentWidth : 0), 0);
-    const fitted = fitColumnWidths(cols.map(col => ({
-      width: col.currentWidth, minWidth: col.colDef.minWidth, maxWidth: col.colDef.maxWidth
-    })), Math.max(0, target - fixedWidth));
+    const fitted = fitColumnWidths(cols.map(col => model.widthInputOf(col, col.currentWidth)), Math.max(0, target - fixedWidth));
     const responsive = this.core.gridOptions.columnLayout !== "normal" && width === undefined;
     const changed = cols.filter((col, index) => responsive
-      ? this.core.columnModel.setContentWidth(col, fitted[index])
-      : this.core.columnModel.setColumnWidth(col, fitted[index]));
+      ? model.setContentWidth(col, fitted[index])
+      : model.setColumnWidth(col, fitted[index]));
     this.commitColumnWidths(changed);
   }
 
@@ -274,7 +273,7 @@ export class GridApiImpl<TData = any> {
     if (this.autoSizeColumnInternal(column)) this.commitColumnWidths([column]);
   }
 
-  private autoSizeColumnInternal(column: Column<TData>, rows?: RowNode[]): boolean {
+  private autoSizeColumnInternal(column: Column<TData>, rows?: readonly RowNode[]): boolean {
     // Display/utility columns keep their configured width in responsive mode.
     const model = this.core.columnModel;
     if (this.core.gridOptions.columnLayout !== "normal" && column.colDef.suppressSizeToFit) return false;

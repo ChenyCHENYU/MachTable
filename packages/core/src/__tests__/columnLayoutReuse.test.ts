@@ -8,6 +8,7 @@ const grids: GridCore[] = [];
 afterEach(() => {
   grids.splice(0).forEach((grid) => grid.destroy());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -29,7 +30,88 @@ function bodyCell(grid: GridCore, colId: string): HTMLElement {
   return grid.skeleton.root.querySelector<HTMLElement>(`.mach-pane--center .mach-cell[data-col-id="${colId}"]`)!;
 }
 
+function revealCenter(grid: GridCore): void {
+  Object.defineProperty(grid.skeleton.bodyViewports.center, "clientWidth", { value: 800 });
+  grid.relayout("viewport");
+}
+
 describe("pooled column layout prefix reuse", () => {
+  it("mounts only fixed panes while hidden and restores the correct center window on reveal", () => {
+    const paint = vi.fn(() => "rendered");
+    const grid = mount({
+      columnLayout: "normal",
+      pinnedTopRowData: [{ id: "top" }],
+      columnDefs: [
+        { field: "left", pinned: "left", width: 80 },
+        ...Array.from({ length: 500 }, (_, index) => ({ field: `c${index}`, width: 80, cellRenderer: paint })),
+        { field: "right", pinned: "right", width: 80 }
+      ]
+    });
+    const { root, bodyViewports } = grid.skeleton;
+    const headers = () => root.querySelectorAll(".mach-header-pane.mach-pane--center .mach-header-cell--leaf");
+    const viewport = bodyViewports.center;
+    expect(headers()).toHaveLength(0);
+    expect(viewport.querySelectorAll(".mach-cell")).toHaveLength(0);
+    expect(root.querySelector(".mach-pinned-row .mach-cell[data-col-id='c0']")).toBeNull();
+    expect(paint).not.toHaveBeenCalled();
+    for (const pane of ["left", "right"] as const) {
+      expect(bodyViewports[pane].querySelector(`.mach-cell[data-col-id='${pane}']`)).toBeTruthy();
+      expect(root.querySelector(`.mach-header-cell[data-col-id='${pane}']`)).toBeTruthy();
+    }
+
+    let width = 1;
+    Object.defineProperty(viewport, "clientWidth", { get: () => width });
+    grid.relayout("viewport");
+    expect(headers()).toHaveLength(3);
+    expect(bodyCell(grid, "c0").textContent).toBe("rendered");
+
+    width = 620;
+    viewport.scrollLeft = 8_000;
+    grid.bodyRenderer.syncScroll();
+    grid.relayout("viewport");
+    expect(headers()).toHaveLength(12);
+    expect(bodyCell(grid, "c0")).toBeNull();
+    expect(bodyCell(grid, "c100").getAttribute("aria-colindex")).toBe("102");
+    expect(root.querySelector(".mach-pinned-row .mach-cell[data-col-id='c100']")).toBeTruthy();
+  });
+
+  it("preserves the mounted edit when ResizeObserver reports a hidden grid", async () => {
+    let onResize!: ResizeObserverCallback;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { onResize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const grid = mount({
+      columnLayout: "normal",
+      columnDefs: Array.from({ length: 60 }, (_, index) => ({ field: `c${index}`, width: 80, editable: true }))
+    });
+    let width = 620;
+    const viewport = grid.skeleton.bodyViewports.center;
+    Object.defineProperty(viewport, "clientWidth", { get: () => width });
+    const report = async (height: number) => {
+      onResize([{ contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    };
+    await report(300);
+    await grid.api.editing.startCell({ rowIndex: 0, colId: "c0" });
+    const input = bodyCell(grid, "c0").querySelector("input")!;
+    input.value = "draft";
+    const layout = vi.spyOn(grid, "relayout");
+
+    width = 0;
+    await report(0);
+    expect(layout).not.toHaveBeenCalled();
+    expect(input.isConnected).toBe(true);
+    expect(grid.api.rows.getById("one")?.data?.c0).toBe("before");
+
+    width = 620;
+    await report(300);
+    expect(layout).toHaveBeenCalledExactlyOnceWith("viewport");
+    expect(bodyCell(grid, "c0").querySelector("input")).toBe(input);
+    expect(input.value).toBe("draft");
+  });
+
   it("reuses fixed-size cells and summary results when the viewport gets narrower", () => {
     const paint = vi.fn(() => "rendered");
     const summaryMethod = vi.fn(() => "total");
@@ -222,6 +304,7 @@ describe("pooled column layout prefix reuse", () => {
 
   it("lays out the bounded cell pool without rescanning every column", () => {
     const grid = mount();
+    revealCenter(grid);
     const scan = vi.spyOn(ColumnViewportIndex.prototype, "update");
     grid.bodyRenderer.applyCellLayout();
     expect(scan).not.toHaveBeenCalled();
@@ -246,6 +329,7 @@ describe("pooled column layout prefix reuse", () => {
       ...(index === 0 && source === "cellRenderer" ? { cellRenderer: () => { replace(); return "rendered"; } } : {})
     }));
     const grid = mount({ columnDefs: defs(80), ...(source === "getRowHeight" ? { getRowHeight: () => { replace(); return 30; } } : {}) });
+    revealCenter(grid);
     armed = true;
     grid.api.rows.setData([{ id: "two", c0: "after" }]);
     expect(armed).toBe(false);

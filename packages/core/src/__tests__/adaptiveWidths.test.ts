@@ -45,6 +45,32 @@ it("keeps natural baselines instead of squeezing when the columns exceed the vie
   expect(width(automatic.api, "name") + width(automatic.api, "note")).toBeGreaterThan(180);
 });
 
+it.each(["normal", "auto", "fit"] as const)("fits the requested budget using measured header minima in %s layout", columnLayout => {
+  const { api } = grid({ columnLayout, defaultColDef: { sortable: false }, columnDefs: [
+    { field: "name", headerName: "n".repeat(30), width: 360 },
+    { field: "note", width: 360 }
+  ] }, 400);
+  api.columns.fit();
+  expect(width(api, "name")).toBeGreaterThan(240);
+  expect(width(api, "name") + width(api, "note")).toBeCloseTo(400);
+  api.columns.fit(385);
+  expect(width(api, "name")).toBeGreaterThan(240);
+  expect(width(api, "name") + width(api, "note")).toBeCloseTo(385);
+});
+
+it("uses a changed declared width after autosizing while retaining a manual width across schema updates", () => {
+  const { api } = grid({ columnDefs: [{ field: "name", width: 120 }, { field: "note", width: 100 }] }, 400);
+  api.columns.autoSize("name");
+  api.columns.setWidth("note", 145);
+  expect(api.columns.getState().find(column => column.colId === "name")?.contentWidth).toBeDefined();
+  api.columns.setDefinitions([{ field: "name", width: 240 }, { field: "note", width: 200 }]);
+  expect(api.columns.getState()).toEqual([
+    expect.objectContaining({ colId: "name", width: 240, widthMode: "auto" }),
+    expect.objectContaining({ colId: "note", width: 145, widthMode: "manual" })
+  ]);
+  expect(api.columns.getState().find(column => column.colId === "name")?.contentWidth).toBeUndefined();
+});
+
 it("excludes utilities from default expansion and resizing while explicit per-column overrides remain valid", () => {
   const { api, host, resize } = grid({ enableColumnResize: true, defaultColDef: { resizable: true }, columnDefs: [
     selectionColumn(), indexColumn(),

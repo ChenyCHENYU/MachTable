@@ -66,6 +66,52 @@ test("fit layout fills the real viewport with pinned columns, content sizing and
   expect(narrow.widths.note).toBeGreaterThanOrEqual(180);
 });
 
+test("the active page is measured and semantic number columns inherit centered alignment", async ({ page }) => {
+  const order = "炼钢计划明细-ORD-261202-123456";
+  const remark = "需要完整保留的交付说明".repeat(20);
+  await page.route(fixtureUrl, route => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/@fs${root}/styles/mach-table.css">
+      <div id="grid" style="height:340px"></div>
+      <script type="module">
+      import {createGrid, createBusinessColumnTypes} from '/@fs${root}/dist/index.js';
+      const rows = Array.from({length:600}, (_, i) => ({id: String(i), name: '订单', note: '正常', quantity: 12.5}));
+      rows[401] = {...rows[401], name: ${JSON.stringify(order)}, note: ${JSON.stringify(remark)}};
+      window.widthFixtureApi = createGrid(document.getElementById('grid'), {
+        columnLayout: 'normal', pagination: {pageSize: 100}, columnTypes: createBusinessColumnTypes(),
+        columnDefs: [{groupId: 'order', headerName: '订单明细', children: [
+          {field:'name', headerName:'订单号'}, {field:'note', headerName:'备注', maxWidth:180},
+          {field:'quantity', headerName:'尺寸（mm）', type:'number'},
+          {field:'quantity', colId:'custom', headerName:'自定义', type:'number', align:'right'}
+        ]}], rowData: rows
+      });
+      </script>`
+  }));
+  await page.goto(fixtureUrl);
+  const grid = page.locator(".mach-root");
+  const width = () => page.evaluate(() => window.widthFixtureApi.columns.getState().find(state => state.colId === "name")!.width!);
+  const cell = (field: string) => grid.locator(`.mach-cell[data-col-id="${field}"]`).first();
+  const header = (field: string) => grid.locator(`.mach-header-cell[data-col-id="${field}"] .mach-header-label`);
+  await expect(cell("quantity")).toHaveCSS("justify-content", "center");
+  await expect(header("quantity")).toHaveCSS("text-align", "center");
+  await expect(grid.locator('[data-group-id="order"] .mach-header-label')).toHaveCSS("text-align", "center");
+  await expect(cell("custom")).toHaveCSS("justify-content", "flex-end");
+  await expect(header("custom")).toHaveCSS("text-align", "right");
+  const initial = await width();
+  await page.evaluate(() => window.widthFixtureApi.pagination.setPage(5));
+  const shown = grid.locator('.mach-cell[data-col-id="name"]').filter({ hasText: order });
+  await expect(shown).toBeVisible();
+  await expect.poll(width).toBeGreaterThan(initial);
+  expect(await shown.locator(".mach-cell-text").evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
+  const clipped = grid.locator('.mach-cell[data-col-id="note"]').filter({ hasText: remark });
+  await expect(clipped).toHaveAttribute("title", remark);
+  expect(await clipped.locator(".mach-cell-text").evaluate(label => label.scrollWidth > label.clientWidth)).toBe(true);
+  const widened = await width();
+  await page.evaluate(() => window.widthFixtureApi.pagination.setPage(1));
+  await expect(shown).toHaveCount(0);
+  expect(await width()).toBe(widened);
+});
+
 test("manual shrinking fills row backgrounds to the right pinned pane without wrapping text", async ({ page }, info) => {
   const url = new URL("/__manual-shrink-background", info.project.use.baseURL ?? "http://127.0.0.1:4173").href;
   await page.route(url, route => route.fulfill({

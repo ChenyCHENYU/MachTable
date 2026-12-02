@@ -78,6 +78,22 @@ describe("responsive column width budget", () => {
     api.destroy();
   });
 
+  it("settles at header minima when the fixed panes consume most or all available space", () => {
+    const { host, api } = grid();
+    expect(width(api, "name") + width(api, "note")).toBeCloseTo(580);
+    for (const budget of [300, 220, 360]) {
+      resize(host, api, budget);
+      expect(width(api, "name")).toBe(100);
+      expect(width(api, "note")).toBe(140);
+    }
+    resize(host, api, 800);
+    expect(width(api, "name") + width(api, "note")).toBeCloseTo(580);
+    api.columns.fit(220);
+    expect(width(api, "name")).toBe(100);
+    expect(width(api, "note")).toBe(140);
+    api.destroy();
+  });
+
   it("keeps manual widths exact while the other columns fill the remaining space", () => {
     const { host, api } = grid();
     api.columns.setWidth("name", 200);

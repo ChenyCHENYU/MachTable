@@ -7,6 +7,64 @@ const core = resolve(import.meta.dirname, "../../packages/core");
 // Headless Chromium otherwise disables the scrollbar being verified here.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
+test("framework hosts keep both scroll axes and pagination inside a clipped split panel", async ({ page, browserName }) => {
+  const url = "http://127.0.0.1:4173/__split-panel-scrollbars";
+  await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+    <link rel="stylesheet" href="/@fs${core}/dist/mach-table.css">
+    <style>
+      .panel { display: flex; flex-direction: column; width: 480px; height: 240px; }
+      .heading { flex: none; height: 44px; }
+      .table { flex: 1; overflow: hidden; min-height: 0; }
+    </style>
+    <section class="panel" id="vue"><div class="heading">主表</div><div class="table"><div class="mach-vue-host"></div></div></section>
+    <section class="panel" id="react"><div class="heading">明细</div><div class="table"><div class="mach-react-host"></div></div></section>
+    <script type="module">
+    import{createGrid}from'/@fs${core}/dist/index.js';
+    for(const host of document.querySelectorAll('.mach-vue-host,.mach-react-host')) {
+      const grid=createGrid(host,{
+        rowKey:'id',rowNumber:false,pagination:{pageSize:25},rowHeight:30,columnLayout:'normal',
+        columnDefs:[{field:'id',width:80,pinned:'left'},{field:'name',width:540},{field:'note',width:280}],
+        rowData:Array.from({length:50},(_,id)=>({id:String(id),name:'行 '+id,note:'尾列'}))
+      });
+      if(host.matches('.mach-vue-host')) window.nativeScrollbarGrid=grid;
+    }
+    </script>` }));
+  await page.goto(url);
+  for (const framework of ["vue", "react"]) {
+    const table = page.locator(`#${framework} .table`);
+    const viewport = table.locator(".mach-body-viewport--scroll");
+    await expect(table.locator(".mach-pagination")).toBeInViewport({ ratio: 1 });
+    const geometry = await viewport.evaluate(element => ({
+      grid: element.closest(".mach-root")!.getBoundingClientRect().height,
+      panel: element.closest(".table")!.getBoundingClientRect().height,
+      x: element.scrollWidth - element.clientWidth,
+      y: element.scrollHeight - element.clientHeight,
+      gutter: (element as HTMLElement).offsetHeight - element.clientHeight
+    }));
+    expect(geometry.grid).toBeCloseTo(geometry.panel, 0);
+    expect(geometry.x).toBeGreaterThan(0);
+    expect(geometry.y).toBeGreaterThan(0);
+    if (browserName !== "firefox") expect(geometry.gutter).toBeGreaterThan(0);
+
+    await viewport.hover();
+    await page.mouse.wheel(400, 0);
+    await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await viewport.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+    await expect(table.locator('.mach-header-cell[data-col-id="note"] .mach-header-label')).toBeInViewport({ ratio: 1 });
+  }
+
+  await page.locator("#vue").evaluate(element => { element.style.height = "208px"; });
+  await expect(page.locator("#vue .mach-vue-host")).toHaveCSS("height", "164px");
+  await expect(page.locator("#vue .mach-pagination")).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => {
+    window.nativeScrollbarGrid.updateOptions({ domLayout: "autoHeight", pagination: false,
+      rowData: [{ id: "one", name: "一行", note: "尾列" }] });
+  });
+  await expect(page.locator("#vue .mach-root")).toHaveClass(/mach-dom-layout--auto-height/);
+  const autoHeight = (await page.locator("#vue .mach-vue-host").boundingBox())!.height;
+  expect(autoHeight).toBeLessThan(100);
+});
+
 for (const pinned of [false, true]) {
   test(`native horizontal scrolling preserves the last auto-height row ${pinned ? "with" : "without"} frozen panes`, async ({ page, browserName }) => {
     const url = "http://127.0.0.1:4173/__native-scrollbars";

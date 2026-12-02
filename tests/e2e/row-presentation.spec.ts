@@ -182,6 +182,42 @@ test("horizontal virtualization keeps the focused native header input mounted", 
   })).toEqual([true, "draft", 1, 4]);
 });
 
+test("a hidden wide grid mounts only fixed panes, then reveals a bounded center window", async ({ page }) => {
+  const host = page.locator("#grid");
+  const viewport = host.locator(".mach-body-viewport--scroll");
+  const centerHeaders = host.locator(".mach-header-pane.mach-pane--center .mach-header-cell--leaf");
+  await page.evaluate(() => {
+    const grid = document.getElementById("grid")!;
+    grid.style.display = "none";
+    grid.style.width = "620px";
+    window.presentationApi.updateOptions({
+      rowNumber: false, columnLayout: "normal", rowSelection: "none",
+      columnDefs: [
+        { colId: "edge-left", field: "id", pinned: "left", width: 88 },
+        ...Array.from({ length: 500 }, (_, index) => ({ colId: `wide-${index}`, field: "id", width: 80 })),
+        { colId: "edge-right", field: "id", pinned: "right", width: 88 }
+      ]
+    });
+    window.presentationApi.view.flush();
+  });
+  await expect(host.locator(".mach-root")).toHaveAttribute("aria-colcount", "502");
+  await expect(centerHeaders).toHaveCount(0);
+  await expect(viewport.locator(".mach-cell")).toHaveCount(0);
+
+  await host.evaluate(element => element.style.removeProperty("display"));
+  const header = (id: string) => host.locator(`.mach-header-cell[data-col-id="${id}"]`);
+  await expect(header("wide-0")).toBeVisible();
+  await expect(header("edge-left")).toBeVisible();
+  await expect(header("edge-right")).toBeVisible();
+  expect(await centerHeaders.count()).toBeLessThan(15);
+  expect(await viewport.locator(".mach-cell").count()).toBeLessThan(500);
+
+  await viewport.evaluate(element => { element.scrollLeft = 8000; });
+  await expect(header("wide-0")).toHaveCount(0);
+  await expect(header("wide-100")).toBeVisible();
+  await expect(header("edge-right")).toBeVisible();
+});
+
 test("wide pinned rows and summary follow the body window and keep retained controls", async ({ page }) => {
   await page.evaluate(() => {
     document.getElementById("grid")!.style.width = "640px";

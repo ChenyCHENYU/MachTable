@@ -55,6 +55,10 @@ const columns = defineVueColumns<Row>([
 
 默认 `list` 显示序号和内置分页，可通过 `:row-number="false"`、`:pagination="false"` 分别关闭。需要定制序号时直接声明 `indexColumn()`。
 
+列省略 `width` 时按表头和有界的数据样本测宽，优先覆盖当前页。宽表可横向滚动，表头和单元格默认居中，单列可用 `align` 或 `headerAlign` 覆盖。
+
+固定高度的分栏只需给表格父容器提供可用高度，横向滚动条和分页都保留在表格内。随行数展开时使用 `dom-layout="autoHeight"`。
+
 宽表配置 `pinned-top-row-data`、`pinned-bottom-row-data` 或 `show-summary` 后，会自动跟随正文列窗口。见[固定行与合计](https://github.com/ChenyCHENYU/MachTable/blob/v0.42.6/docs/recipes/pinned-rows.md)。
 
 后端同时返回列和行时，可以一次替换查询结果。接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽和筛选策略沿用表格列默认值。只刷新数据时复用列定义。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。

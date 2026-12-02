@@ -35,7 +35,7 @@ const columns: ColDef<Order>[] = [
 ];
 ```
 
-内置类型包括 `text`、`number`、`integer`、`money`、`percent`、`percentage`、`date`、`datetime`、`boolean`、`status` 和 `link`。它们使用 `Intl`，不会在页面里固化币种和时区；具体列仍可覆盖任何属性。
+内置类型包括 `text`、`number`、`integer`、`money`、`percent`、`percentage`、`date`、`datetime`、`boolean`、`status` 和 `link`。格式化使用 `Intl`，币种和时区可统一配置。业务类型沿用表格的对齐设置，默认表头和单元格居中。单列可用 `align` 或 `headerAlign` 覆盖。
 
 ## 由项目组合外部选项
 

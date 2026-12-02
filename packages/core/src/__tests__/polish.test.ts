@@ -262,6 +262,7 @@ describe("colSpan", () => {
     });
     const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
     Object.defineProperty(viewport, "clientWidth", { value: 400 });
+    api.view.refreshLayout();
     const anchor = cellAt(host, 0, "c0");
     const widthChanges = new MutationObserver(() => {});
     widthChanges.observe(anchor, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });

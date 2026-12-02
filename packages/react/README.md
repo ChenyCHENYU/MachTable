@@ -48,6 +48,10 @@ export function Customers({ rows }: { rows: Row[] }) {
 
 默认 `list` 显示序号和内置分页，可通过 `rowNumber={false}`、`pagination={false}` 分别关闭。需要定制序号时直接声明 `indexColumn()`。
 
+列省略 `width` 时按表头和有界的数据样本测宽，优先覆盖当前页。宽表可横向滚动，表头和单元格默认居中，单列可用 `align` 或 `headerAlign` 覆盖。
+
+固定高度的分栏只需给表格父容器提供可用高度，横向滚动条和分页都保留在表格内。随行数展开时使用 `domLayout="autoHeight"`。
+
 ## 可选的应用配置
 
 ```ts

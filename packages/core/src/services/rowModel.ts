@@ -1665,6 +1665,11 @@ export class RowModel<TData = any> {
     return this.isBlockDatasource ? this.resolveBlockRowCount() : this.displayedRowNodes.length;
   }
 
+  /** Measuring a loaded viewport should not create placeholders for pending blocks. */
+  getLoadedBlockRow(index: number): RowNode<TData> | undefined {
+    return this.blockNodes.get(index);
+  }
+
   getDisplayedRow(index: number): RowNode<TData> | undefined {
     if (this.isBlockDatasource) {
       if (index < 0 || index >= this.resolveBlockRowCount()) return undefined;

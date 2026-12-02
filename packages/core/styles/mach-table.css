@@ -70,6 +70,11 @@
   contain: layout style;
 }
 
+/* Carry the available height through framework hosts in fixed panels. */
+:where(:is(.mach-vue-host, .mach-react-host):has(> .mach-root:not(.mach-dom-layout--auto-height))) {
+  height: 100%;
+}
+
 .mach-root.mach-dom-layout--auto-height {
   height: auto;
   min-height: 0;
@@ -2463,7 +2468,8 @@
   justify-content: flex-end;
 }
 
-.mach-header-cell--center .mach-header-label {
+.mach-header-cell--center .mach-header-label,
+.mach-header-label--group {
   text-align: center;
 }
 

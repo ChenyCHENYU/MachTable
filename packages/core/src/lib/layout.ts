@@ -10,9 +10,12 @@ export const DEFAULT_COLUMN_WIDTH = 150;
 export const DEFAULT_MIN_WIDTH = 80;
 
 export function clampWidth(w: number, input: WidthInput): number {
+  return clampToBounds(normalizePositive(w) ?? normalizePositive(input.width) ?? DEFAULT_COLUMN_WIDTH, input);
+}
+
+function clampToBounds(width: number, input: WidthInput): number {
   const min = normalizePositive(input.minWidth) ?? DEFAULT_MIN_WIDTH;
   const max = normalizePositive(input.maxWidth) ?? Number.MAX_SAFE_INTEGER;
-  const width = normalizePositive(w) ?? normalizePositive(input.width) ?? DEFAULT_COLUMN_WIDTH;
   return Math.max(min, Math.min(max, width));
 }
 
@@ -24,9 +27,11 @@ function distributeWidths(cols: WidthInput[], widths: number[], extra: number, w
     let used = 0;
     active = active.filter(index => {
       const before = widths[index];
-      widths[index] = clampWidth(before + extra * weights[index] / weight, cols[index]);
+      // A negative proposal means the column reached its minimum during shrink.
+      const proposal = before + extra * (weights[index] / weight);
+      widths[index] = clampToBounds(proposal, cols[index]);
       used += widths[index] - before;
-      return widths[index] !== before;
+      return widths[index] === proposal;
     });
     if (Math.abs(used) < 0.0001) break;
     extra -= used;
@@ -36,7 +41,7 @@ function distributeWidths(cols: WidthInput[], widths: number[], extra: number, w
 function layoutWidths(cols: WidthInput[], availableWidth: number, fit: boolean): number[] {
   const widths = cols.map(column => clampWidth(column.width ?? DEFAULT_COLUMN_WIDTH, column));
   const extra = availableWidth - widths.reduce((sum, width) => sum + width, 0);
-  if (fit ? Number.isFinite(availableWidth) && availableWidth > 0 : extra > 0) {
+  if (Number.isFinite(extra) && (fit ? availableWidth >= 0 : extra > 0)) {
     distributeWidths(cols, widths, extra, fit ? [...widths] : cols.map(column => column.flex ?? 0));
   }
   return widths;

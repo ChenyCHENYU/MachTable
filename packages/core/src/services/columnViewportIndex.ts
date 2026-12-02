@@ -47,7 +47,8 @@ export class ColumnViewportIndex {
 
   visibleRange(scrollLeft: number, viewportWidth: number, overscan = 2): { first: number; lastExcl: number } {
     const count = this.columnStartOffsets.length - 1;
-    if (count === 0 || viewportWidth <= 0 || this.totalWidth() <= viewportWidth) {
+    if (viewportWidth <= 0) return { first: 0, lastExcl: 0 };
+    if (this.totalWidth() <= viewportWidth) {
       return { first: 0, lastExcl: count };
     }
     const left = Math.max(0, scrollLeft);

@@ -134,7 +134,7 @@ pnpm test:stability
 <!-- Generated from scripts/bundle-budgets.mjs; run node scripts/check-budget-docs.mjs --write. -->
 | 产物 / 真实消费入口 | gzip 上限 |
 | --- | ---: |
-| Core ESM | 93.25 KiB (95488 bytes) |
+| Core ESM | 93.375 KiB (95616 bytes) |
 | Optional Worker | 8 KiB (8192 bytes) |
 | Optional business policies (Core + adapters) | 2 KiB (2048 bytes) |
 | Vue ESM artifacts | 11.25 KiB (11520 bytes) |
@@ -150,7 +150,7 @@ pnpm test:stability
 | Optional import planning | 4 KiB (4096 bytes) |
 | Workbench CSS | 3 KiB (3072 bytes) |
 | Server-side CSS | 1 KiB (1024 bytes) |
-| Core createGrid consumer | 84.5 KiB (86528 bytes) |
+| Core createGrid consumer | 84.75 KiB (86784 bytes) |
 | Vue initial adapter | 6.75 KiB (6912 bytes) |
 | Vue B-side workflows | 5 KiB (5120 bytes) |
 | Vue optional editors | 3 KiB (3072 bytes) |
@@ -180,4 +180,4 @@ pnpm test:stability
 1. `onCellClicked` 里同步做重活（改用事件内标记 + rAF/防抖）
 2. 每次过滤变更全量 `rows.setData`（用 `filtering.setModel`，管线增量）
 3. 在 `getRowHeight` 里做 DOM 测量
-4. 对 10 万行频繁调用 `api.columns.autoSizeAll()`（取样上限 2000 行，但宽列扫描仍 O(可见×列)）
+4. 对宽表频繁调用 `api.columns.autoSizeAll()`。每次共享至多 100 行已加载样本，各目标列仍独立测量。

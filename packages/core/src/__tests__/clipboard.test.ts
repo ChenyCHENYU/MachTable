@@ -453,9 +453,12 @@ describe("column virtualization", () => {
       rowData: makeRows(3),
       rowKey: (row) => row.id
     });
-    const row0 = host.querySelector('.mach-row[data-index="0"]') as HTMLElement;
-    const hidden = Array.from(row0.querySelectorAll(".mach-cell")).filter((c) => (c as HTMLElement).style.display === "none");
-    expect(hidden.length).toBe(0);
+    const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
+    Object.defineProperty(viewport, "clientWidth", { value: 4096 });
+    api.view.refreshLayout();
+    const cells = viewport.querySelectorAll<HTMLElement>('.mach-row[data-index="0"] .mach-cell');
+    expect(cells).toHaveLength(25);
+    expect(Array.from(cells).every(cell => cell.style.display !== "none")).toBe(true);
     api.destroy();
   });
 });

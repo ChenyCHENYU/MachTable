@@ -14,7 +14,7 @@ import type {
 } from "../types/colDef";
 import { isColDefGroup } from "../types/colDef";
 import { hasColumnType, mergeColDef } from "../core/resolveOptions";
-import { computeColumnWidths, fitColumnWidths, clampWidth, DEFAULT_COLUMN_WIDTH } from "../lib/layout";
+import { computeColumnWidths, fitColumnWidths, clampWidth, DEFAULT_COLUMN_WIDTH, type WidthInput } from "../lib/layout";
 import { indexColumn } from "../lib/presetColumns";
 
 export type PaneType = "left" | "center" | "right";
@@ -43,8 +43,8 @@ function carryColumnViewState(column: Column, previous: Column): void {
   const after = column.colDef;
   column.manualWidth = previous.manualWidth;
   // An automatic measurement must not mask a newly declared width.
-  if ((before.width === after.width && before.autoWidth === after.autoWidth) ||
-    before.width != null || before.autoWidth === false) {
+  if (before.width === after.width &&
+    (before.autoWidth === after.autoWidth || before.width != null || before.autoWidth === false)) {
     column.contentWidth = previous.contentWidth;
   }
   if (previous.manualWidth != null || previous.flex !== (normalizePositive(before.flex) ?? null)) column.flex = previous.flex;
@@ -246,7 +246,7 @@ export class ColumnModel {
 
     let available = viewportWidth;
     const scalable: Column[] = [];
-    const inputs: ReturnType<ColumnModel["widthInputOf"]>[] = [];
+    const inputs: WidthInput[] = [];
     for (const column of this.getOrderedVisible()) {
       const input = this.widthInputOf(column);
       if (preserve || column.pinned != null || column.colDef.suppressSizeToFit || column.manualWidth != null) {
@@ -284,12 +284,12 @@ export class ColumnModel {
     return changed;
   }
 
-  private widthInputOf(c: Column): { width?: number; minWidth?: number; maxWidth?: number; flex?: number } {
-    const def = c.colDef;
+  /** Fit can use the layout's current widths while retaining the same bounds. */
+  widthInputOf(c: Column, width = c.manualWidth ?? c.contentWidth ?? c.colDef.width): WidthInput {
     return {
-      width: c.manualWidth ?? c.contentWidth ?? def.width ?? undefined,
-      minWidth: c.minWidth ?? def.minWidth,
-      maxWidth: def.maxWidth,
+      width,
+      minWidth: c.minWidth ?? c.colDef.minWidth,
+      maxWidth: c.colDef.maxWidth,
       flex: c.manualWidth == null ? c.flex ?? undefined : undefined
     };
   }

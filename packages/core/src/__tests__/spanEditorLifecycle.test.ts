@@ -38,6 +38,7 @@ function grid(first: Partial<ColDef<SpanRow>> = {}, options: Partial<GridOptions
   grids.push(api);
   const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
   Object.defineProperty(viewport, "clientWidth", { value: 400 });
+  api.view.refreshLayout();
   const cell = (colId: string) => host.querySelector<HTMLElement>(`.mach-pane--center .mach-row[data-index="0"] [data-col-id="${colId}"]`);
   const scroll = (left: number) => { viewport.scrollLeft = left; api.view.refreshLayout(); };
   const start = () => {

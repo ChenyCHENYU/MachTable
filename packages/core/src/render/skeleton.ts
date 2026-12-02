@@ -169,7 +169,8 @@ export class GridSkeleton {
     if (this.resizeRaf || this.core.isDisposed()) return;
     this.resizeRaf = requestAnimationFrame(() => {
       this.resizeRaf = 0;
-      this.core.relayout("viewport");
+      // Retain the bounded window and its editor when the whole grid is hidden.
+      if (this.observedWidth || this.observedHeight) this.core.relayout("viewport");
     });
   };
 

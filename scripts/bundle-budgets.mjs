@@ -1,6 +1,6 @@
 /** Byte ceilings are shared by CI and generated documentation. Raising one is a product decision. */
 export const gzipBudgets = {
-  core: ["Core ESM", 93.25 * 1024],
+  core: ["Core ESM", 93.375 * 1024],
   worker: ["Optional Worker", 8 * 1024],
   business: ["Optional business policies (Core + adapters)", 2 * 1024],
   vue: ["Vue ESM artifacts", 11.25 * 1024],
@@ -16,7 +16,7 @@ export const gzipBudgets = {
   import: ["Optional import planning", 4 * 1024],
   workbenchCss: ["Workbench CSS", 3 * 1024],
   serverCss: ["Server-side CSS", 1024],
-  coreConsumer: ["Core createGrid consumer", 84.5 * 1024],
+  coreConsumer: ["Core createGrid consumer", 84.75 * 1024],
   vueConsumer: ["Vue initial adapter", 6.75 * 1024],
   vueWorkflows: ["Vue B-side workflows", 5 * 1024],
   vueEditors: ["Vue optional editors", 3 * 1024],

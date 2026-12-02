@@ -73,6 +73,27 @@ it("measures formatted and status labels without mounting renderers and samples 
   expect(api.rows.getAt(0)?.data).toMatchObject({ code: "S1B" });
 });
 
+it("includes values on the active client page and keeps a widened column when paging back", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    measureText: (text: string) => ({ width: text.length * 8 })
+  } as CanvasRenderingContext2D);
+  const name = "正常长度的生产订单项目名称";
+  const { api } = grid({
+    pagination: { pageSize: 25 },
+    columnDefs: [{ field: "name", headerName: "品名", sortable: false }],
+    rowData: Array.from({ length: 1000 }, (_, index) => ({ name: index === 123 ? name : "钢材" }))
+  });
+  const initial = width(api, "name");
+  expect(initial).toBeLessThan(name.length * 8);
+  api.pagination.setPage(5);
+  const widened = width(api, "name");
+  expect(widened).toBe(name.length * 8 + 28);
+  api.pagination.setPage(1);
+  expect(width(api, "name")).toBe(widened);
+  api.rows.setData([{ name: "钢材" }]);
+  expect(width(api, "name")).toBe(initial);
+});
+
 it("handles default, custom and unknown status colors, including zero, false and hostile keys", () => {
   const { host } = grid({
     columnDefs: [{ field: "state", status: { 0: { label: "正常", color: "success" }, false: { label: "人工复核", color: "#8b5cf6" } } }],
