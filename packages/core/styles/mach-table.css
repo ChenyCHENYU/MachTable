@@ -77,6 +77,10 @@
 
 .mach-root.mach-dom-layout--auto-height {
   height: auto;
+}
+
+.mach-root:where(.mach-short),
+.mach-root.mach-dom-layout--auto-height {
   min-height: 0;
 }
 

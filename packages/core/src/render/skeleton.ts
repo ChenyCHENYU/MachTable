@@ -4,6 +4,7 @@ import type { PaneType } from "../services/columnModel";
 import { el, syncPortalThemes } from "../lib/dom";
 
 const SIZE_CLASSES: GridSize[] = ["compact", "normal", "large"];
+const SHORT_FRAME = "mach-short";
 export const PANES = ["left", "center", "right"] as const;
 type SkeletonContext = Pick<GridCore<any>, "gridOptions" | "relayout" | "reportError" | "isDisposed">;
 type OverlayContext = Pick<GridCore<any>,
@@ -145,19 +146,40 @@ export class GridSkeleton {
 
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver((entries) => {
-        const rect = entries[entries.length - 1]?.contentRect;
-        if (!rect) return;
-        const width = Math.round(rect.width);
-        const height = Math.round(rect.height);
-        if (width === this.observedWidth && height === this.observedHeight) return;
-        this.observedWidth = width;
-        this.observedHeight = height;
-        this.scheduleLayout();
+        for (const { target, contentRect } of entries) {
+          if (target === container) {
+            this.fitShortFrame(container, contentRect.height);
+            continue;
+          }
+          const width = Math.round(contentRect.width);
+          const height = Math.round(contentRect.height);
+          if (width === this.observedWidth && height === this.observedHeight) continue;
+          this.observedWidth = width;
+          this.observedHeight = height;
+          this.scheduleLayout();
+        }
       });
       this.resizeObserver.observe(this.root);
+      if (options.domLayout === "normal") this.resizeObserver.observe(container);
     }
 
     this.applyTheme(options.theme);
+  }
+
+  private fitShortFrame(container: HTMLElement, height: number): void {
+    const classes = this.root.classList;
+    if (height <= 0 || height >= 120) {
+      classes.remove(SHORT_FRAME);
+      return;
+    }
+    if (classes.contains(SHORT_FRAME)) {
+      // Recheck a previously constrained frame. A heightless host grows when
+      // the fallback is restored, so it must no longer use the compact floor.
+      const before = container.clientHeight;
+      classes.remove(SHORT_FRAME);
+      if (container.clientHeight !== before) return;
+    }
+    classes.add(SHORT_FRAME);
   }
 
   /** WebKit can omit loadingdone for local faces; ready still resolves for each loading cycle. */
@@ -289,6 +311,13 @@ export class GridSkeleton {
 
   applyDomLayout(layout: import("../types/options").DomLayoutMode): void {
     this.root.classList.toggle("mach-dom-layout--auto-height", layout === "autoHeight");
+    const host = this.root.parentElement;
+    if (!host) return;
+    if (layout === "normal") this.resizeObserver?.observe(host);
+    else {
+      this.resizeObserver?.unobserve?.(host);
+      this.root.classList.remove(SHORT_FRAME);
+    }
   }
 
   setCustomClass(className: string | null | undefined): void {

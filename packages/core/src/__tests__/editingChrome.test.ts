@@ -107,7 +107,7 @@ describe("cell editing chrome", () => {
     const before = observers.length;
     api.editing.startCell({ rowIndex: 0, colId: "value" });
     expect(observers).toHaveLength(before);
-    expect(observers[0].targets).toEqual([root]);
+    expect(observers[0].targets).toEqual([root, root.parentElement]);
     viewport.scrollLeft = 1;
     viewport.dispatchEvent(new Event("scroll"));
     await api.editing.stop({ cancel: true });

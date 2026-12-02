@@ -53,16 +53,39 @@ test("framework hosts keep both scroll axes and pagination inside a clipped spli
     await expect(table.locator('.mach-header-cell[data-col-id="note"] .mach-header-label')).toBeInViewport({ ratio: 1 });
   }
 
-  await page.locator("#vue").evaluate(element => { element.style.height = "208px"; });
-  await expect(page.locator("#vue .mach-vue-host")).toHaveCSS("height", "164px");
-  await expect(page.locator("#vue .mach-pagination")).toBeInViewport({ ratio: 1 });
+  const panel = page.locator("#vue");
+  const grid = panel.locator(".mach-root");
+  const pager = panel.locator(".mach-pagination");
+  await panel.evaluate(element => { element.style.height = "146px"; });
+  await expect(grid).toHaveCSS("height", "102px");
+  await expect(pager).toBeInViewport({ ratio: 1 });
+  await pager.locator(".mach-pagination-next").click();
+  await expect.poll(() => page.evaluate(() => window.nativeScrollbarGrid.pagination.getPage())).toBe(2);
+
+  await panel.evaluate(element => { element.style.display = "none"; });
+  await expect(grid).toBeHidden();
+  await panel.evaluate(element => { element.style.display = ""; });
+  await expect(grid).toHaveCSS("height", "102px");
+  await expect(pager).toBeInViewport({ ratio: 1 });
+
+  await page.evaluate(() => window.nativeScrollbarGrid.rows.setData([]));
+  await panel.evaluate(element => { element.style.height = "auto"; });
+  await expect(grid).toHaveCSS("height", "120px");
+  // Expanding and then shrinking the same mounted grid must not retain a stale floor.
+  await panel.evaluate(element => { element.style.height = "208px"; });
+  await expect(grid).toHaveCSS("height", "164px");
+  await panel.evaluate(element => { element.style.height = "146px"; });
+  await expect(grid).toHaveCSS("height", "102px");
   await page.evaluate(() => {
     window.nativeScrollbarGrid.updateOptions({ domLayout: "autoHeight", pagination: false,
       rowData: [{ id: "one", name: "一行", note: "尾列" }] });
   });
-  await expect(page.locator("#vue .mach-root")).toHaveClass(/mach-dom-layout--auto-height/);
+  await expect(grid).toHaveClass(/mach-dom-layout--auto-height/);
   const autoHeight = (await page.locator("#vue .mach-vue-host").boundingBox())!.height;
   expect(autoHeight).toBeLessThan(100);
+  await page.evaluate(() => window.nativeScrollbarGrid.updateOptions({ domLayout: "normal", pagination: true }));
+  await expect(grid).toHaveCSS("height", "102px");
+  await expect(pager).toBeInViewport({ ratio: 1 });
 });
 
 for (const pinned of [false, true]) {
