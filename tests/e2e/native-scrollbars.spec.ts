@@ -2,12 +2,20 @@ import { expect, test } from "@playwright/test";
 import { resolve } from "node:path";
 import type { GridApi } from "../../packages/core/src/index";
 
-declare global { interface Window { nativeScrollbarGrid: GridApi } }
+declare global {
+  interface Window { nativeScrollbarGrid: GridApi; resizeObserverWarnings: string[] }
+}
 const core = resolve(import.meta.dirname, "../../packages/core");
 // Headless Chromium otherwise disables the scrollbar being verified here.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 test("framework hosts keep both scroll axes and pagination inside a clipped split panel", async ({ page, browserName }) => {
+  await page.addInitScript(() => {
+    window.resizeObserverWarnings = [];
+    window.addEventListener("error", event => {
+      if (event.message.includes("ResizeObserver loop")) window.resizeObserverWarnings.push(event.message);
+    });
+  });
   const url = "http://127.0.0.1:4173/__split-panel-scrollbars";
   await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
     <link rel="stylesheet" href="/@fs${core}/dist/mach-table.css">
@@ -68,6 +76,10 @@ test("framework hosts keep both scroll axes and pagination inside a clipped spli
   await expect(grid).toHaveCSS("height", "102px");
   await expect(pager).toBeInViewport({ ratio: 1 });
 
+  await panel.evaluate(element => { element.style.height = "154px"; });
+  await expect(grid).toHaveCSS("height", "110px");
+  await panel.evaluate(element => { element.style.height = "146px"; });
+  await expect(grid).toHaveCSS("height", "102px");
   await page.evaluate(() => window.nativeScrollbarGrid.rows.setData([]));
   await panel.evaluate(element => { element.style.height = "auto"; });
   await expect(grid).toHaveCSS("height", "120px");
@@ -86,6 +98,8 @@ test("framework hosts keep both scroll axes and pagination inside a clipped spli
   await page.evaluate(() => window.nativeScrollbarGrid.updateOptions({ domLayout: "normal", pagination: true }));
   await expect(grid).toHaveCSS("height", "102px");
   await expect(pager).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(await page.evaluate(() => window.resizeObserverWarnings)).toEqual([]);
 });
 
 for (const pinned of [false, true]) {

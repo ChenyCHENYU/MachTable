@@ -5,6 +5,7 @@ import { el, syncPortalThemes } from "../lib/dom";
 
 const SIZE_CLASSES: GridSize[] = ["compact", "normal", "large"];
 const SHORT_FRAME = "mach-short";
+const MIN_FRAME_HEIGHT = 120;
 export const PANES = ["left", "center", "right"] as const;
 type SkeletonContext = Pick<GridCore<any>, "gridOptions" | "relayout" | "reportError" | "isDisposed">;
 type OverlayContext = Pick<GridCore<any>,
@@ -57,6 +58,7 @@ export class GridSkeleton {
   private resizeRaf = 0;
   private observedWidth = -1;
   private observedHeight = -1;
+  private pendingHostHeight?: number;
   private headerDepth = 1;
 
   constructor(private core: SkeletonContext) {}
@@ -148,7 +150,11 @@ export class GridSkeleton {
       this.resizeObserver = new ResizeObserver((entries) => {
         for (const { target, contentRect } of entries) {
           if (target === container) {
-            this.fitShortFrame(container, contentRect.height);
+            const height = contentRect.height;
+            if (height < MIN_FRAME_HEIGHT || this.pendingHostHeight !== undefined || this.root.classList.contains(SHORT_FRAME)) {
+              this.pendingHostHeight = height;
+              this.scheduleLayout();
+            }
             continue;
           }
           const width = Math.round(contentRect.width);
@@ -168,7 +174,7 @@ export class GridSkeleton {
 
   private fitShortFrame(container: HTMLElement, height: number): void {
     const classes = this.root.classList;
-    if (height <= 0 || height >= 120) {
+    if (height <= 0 || height >= MIN_FRAME_HEIGHT) {
       classes.remove(SHORT_FRAME);
       return;
     }
@@ -191,6 +197,11 @@ export class GridSkeleton {
     if (this.resizeRaf || this.core.isDisposed()) return;
     this.resizeRaf = requestAnimationFrame(() => {
       this.resizeRaf = 0;
+      const height = this.pendingHostHeight;
+      const host = this.root.parentElement;
+      this.pendingHostHeight = undefined;
+      // Finish ResizeObserver delivery before applying changes that can resize its host.
+      if (height !== undefined && host) this.fitShortFrame(host, height);
       // Retain the bounded window and its editor when the whole grid is hidden.
       if (this.observedWidth || this.observedHeight) this.core.relayout("viewport");
     });
@@ -316,6 +327,7 @@ export class GridSkeleton {
     if (layout === "normal") this.resizeObserver?.observe(host);
     else {
       this.resizeObserver?.unobserve?.(host);
+      this.pendingHostHeight = undefined;
       this.root.classList.remove(SHORT_FRAME);
     }
   }

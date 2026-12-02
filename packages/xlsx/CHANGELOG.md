@@ -1,5 +1,12 @@
 # @agile-team/mach-table-xlsx
 
+## 0.42.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.10
+
 ## 0.42.9
 
 ### Patch Changes

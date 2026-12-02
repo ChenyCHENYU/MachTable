@@ -1,5 +1,11 @@
 # @agile-team/mach-table
 
+## 0.42.10
+
+### Patch Changes
+
+- 矮分栏的高度调整合并到现有的渲染帧。连续拖动、恢复自然高度或切换布局时，避免在 ResizeObserver 回调内改变宿主高度导致循环警告。
+
 ## 0.42.9
 
 ### Patch Changes
