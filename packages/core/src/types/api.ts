@@ -273,6 +273,8 @@ export interface GridHierarchyApi<TData = any> {
 export interface GridViewApi<TData = any> {
   getRoot(): HTMLElement | null;
   scrollToRow(index: number, position?: "top" | "bottom" | "middle" | "nearest"): void;
+  /** Clear row and cell-range selection and return to the first page and row. */
+  resetInteraction(): void;
   refreshCells(params?: RefreshCellsParams): void;
   refreshLayout(): void;
   flush(): void;

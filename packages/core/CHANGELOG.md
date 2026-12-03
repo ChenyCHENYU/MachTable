@@ -1,5 +1,11 @@
 # @agile-team/mach-table
 
+## 0.42.12
+
+### Patch Changes
+
+- Add `api.view.resetInteraction()` to clear row and range selection and return to the first page and row while preserving the column layout, filters, and sorting.
+
 ## 0.42.11
 
 ### Patch Changes

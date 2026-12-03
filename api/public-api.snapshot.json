@@ -2402,6 +2402,7 @@
       "getRoot(): HTMLElement | null;",
       "refreshCells(params?: RefreshCellsParams): void;",
       "refreshLayout(): void;",
+      "resetInteraction(): void;",
       "scrollToRow(index: number, position?: \"top\" | \"bottom\" | \"middle\" | \"nearest\"): void;",
       "setOverlay(type: \"loading\" | \"noRows\" | \"error\" | null): void;",
       "setPinnedRows(position: \"top\" | \"bottom\", rows: TData[] | null): void;"

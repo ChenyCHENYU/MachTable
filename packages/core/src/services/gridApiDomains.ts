@@ -181,6 +181,15 @@ export function createGridViewApi<TData>(api: GridApiImpl<TData>, core: GridCore
   return {
     getRoot: () => core.isDisposed() ? null : core.skeleton.root,
     scrollToRow: (index, position) => core.bodyRenderer.scrollToIndex(index, position),
+    resetInteraction: () => {
+      if (core.isDisposed()) return;
+      api.batch(({ selection, pagination }) => {
+        selection.clear();
+        selection.clearRange();
+        if (pagination.isEnabled()) pagination.setPage(1);
+      });
+      if (!core.isDisposed()) core.bodyRenderer.scrollToIndex(0, "top");
+    },
     refreshCells: (params) => api.refreshCells(params),
     refreshLayout: () => api.refreshLayout(),
     flush: () => core.updateScheduler.flush(),

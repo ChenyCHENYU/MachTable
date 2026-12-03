@@ -125,6 +125,29 @@ describe("range projection ownership", () => {
     expect(copy()).toBeNull();
   });
 
+  it("resets interaction without disturbing adjusted columns, filtering or sorting", () => {
+    const { api, select } = grid({ rowSelection: "multiple", pagination: { pageSize: 2 } });
+    api.columns.setWidth("b", 160);
+    api.filtering.setModel({ a: { type: "text", conditions: [{ match: "contains", value: "a" }] } });
+    api.sorting.setModel([{ colId: "b", direction: "desc" }]);
+    api.pagination.setPage(2);
+    api.selection.setById("0");
+    select(0, "b", 1, "c");
+    const columns = api.columns.getState();
+    const filter = api.filtering.getModel();
+    const sort = api.sorting.getModel();
+    expect(api.selection.getRange()).not.toBeNull();
+    expect(api.selection.getIds()).toEqual(["0"]);
+
+    api.view.resetInteraction();
+    expect(api.pagination.getPage()).toBe(1);
+    expect(api.selection.getIds()).toEqual([]);
+    expect(api.selection.getRange()).toBeNull();
+    expect(api.columns.getState()).toEqual(columns);
+    expect(api.filtering.getModel()).toEqual(filter);
+    expect(api.sorting.getModel()).toEqual(sort);
+  });
+
   it("keeps the selected rectangle through ordinary edits, width, metadata state and viewport updates", async () => {
     const { api, host, cell, select, copy } = grid();
     select(0, "b", 1, "c");
