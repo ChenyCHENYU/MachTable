@@ -526,10 +526,11 @@ export class GridApiImpl<TData = any> {
     if (!this.core.rowModel.paginationActive) return false;
     const options = this.core.gridOptions;
     return {
+      variant: options.paginationVariant,
       mode: options.paginationMode, page: options.paginationPage, total: this.core.rowModel.getTotalRowCount(),
       pageSize: options.paginationPageSize, pageSizeOptions: [...options.paginationPageSizeOptions],
       showTotal: options.paginationShowTotal, showPageSizeSelector: options.paginationShowSizeSelector,
-      showPageJump: options.paginationShowPageJump
+      showPageJump: options.paginationShowPageJump ?? options.paginationVariant === "numbered"
     };
   }
 
@@ -710,6 +711,11 @@ export class GridApiImpl<TData = any> {
     effects.pagination = next.paginationEnabled !== resolved.paginationEnabled || next.paginationMode !== resolved.paginationMode ||
       next.paginationPage !== resolved.paginationPage || next.paginationPageSize !== resolved.paginationPageSize ||
       next.paginationTotal !== resolved.paginationTotal;
+    // Pager reflow changes viewport height without changing the outer grid size.
+    if (next.paginationVariant !== resolved.paginationVariant || next.paginationShowTotal !== resolved.paginationShowTotal ||
+      next.paginationShowSizeSelector !== resolved.paginationShowSizeSelector || next.paginationShowPageJump !== resolved.paginationShowPageJump) {
+      effects.layout = true;
+    }
     Object.assign(resolved, next);
   }
 

@@ -1,12 +1,12 @@
 /** Byte ceilings are shared by CI and generated documentation. Raising one is a product decision. */
 export const gzipBudgets = {
-  core: ["Core ESM", 96_320],
+  core: ["Core ESM", 96_832],
   worker: ["Optional Worker", 8 * 1024],
   business: ["Optional business policies (Core + adapters)", 2 * 1024],
   vue: ["Vue ESM artifacts", 11.25 * 1024],
   react: ["React ESM artifacts", 8 * 1024],
   xlsx: ["Optional XLSX bridge", 3 * 1024],
-  css: ["Core CSS", 8_720],
+  css: ["Core CSS", 8_784],
   workbench: ["Optional workbench", 12 * 1024],
   preferences: ["Optional preferences", 7 * 1024],
   ordering: ["Optional ordering", 9 * 1024],
@@ -16,7 +16,7 @@ export const gzipBudgets = {
   import: ["Optional import planning", 4 * 1024],
   workbenchCss: ["Workbench CSS", 3 * 1024],
   serverCss: ["Server-side CSS", 1024],
-  coreConsumer: ["Core createGrid consumer", 87_424],
+  coreConsumer: ["Core createGrid consumer", 87_936],
   vueConsumer: ["Vue initial adapter", 6.75 * 1024],
   vueWorkflows: ["Vue B-side workflows", 5 * 1024],
   vueEditors: ["Vue optional editors", 3 * 1024],

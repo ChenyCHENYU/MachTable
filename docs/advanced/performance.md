@@ -134,13 +134,13 @@ pnpm test:stability
 <!-- Generated from scripts/bundle-budgets.mjs; run node scripts/check-budget-docs.mjs --write. -->
 | 产物 / 真实消费入口 | gzip 上限 |
 | --- | ---: |
-| Core ESM | 94.0625 KiB (96320 bytes) |
+| Core ESM | 94.5625 KiB (96832 bytes) |
 | Optional Worker | 8 KiB (8192 bytes) |
 | Optional business policies (Core + adapters) | 2 KiB (2048 bytes) |
 | Vue ESM artifacts | 11.25 KiB (11520 bytes) |
 | React ESM artifacts | 8 KiB (8192 bytes) |
 | Optional XLSX bridge | 3 KiB (3072 bytes) |
-| Core CSS | 8.515625 KiB (8720 bytes) |
+| Core CSS | 8.578125 KiB (8784 bytes) |
 | Optional workbench | 12 KiB (12288 bytes) |
 | Optional preferences | 7 KiB (7168 bytes) |
 | Optional ordering | 9 KiB (9216 bytes) |
@@ -150,7 +150,7 @@ pnpm test:stability
 | Optional import planning | 4 KiB (4096 bytes) |
 | Workbench CSS | 3 KiB (3072 bytes) |
 | Server-side CSS | 1 KiB (1024 bytes) |
-| Core createGrid consumer | 85.375 KiB (87424 bytes) |
+| Core createGrid consumer | 85.875 KiB (87936 bytes) |
 | Vue initial adapter | 6.75 KiB (6912 bytes) |
 | Vue B-side workflows | 5 KiB (5120 bytes) |
 | Vue optional editors | 3 KiB (3072 bytes) |

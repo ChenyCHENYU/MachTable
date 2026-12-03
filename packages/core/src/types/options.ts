@@ -197,6 +197,8 @@ export interface TreeDataLoadParams<TData = any> {
 }
 
 export interface PaginationConfig {
+  /** `classic` keeps first/previous/next/last navigation; `numbered` shows a bounded seven-slot page window. */
+  variant?: "classic" | "numbered";
   /** `server` displays the supplied page as-is and uses `total` for navigation. */
   mode?: "client" | "server";
   /** Controlled current page for server mode. */
@@ -207,7 +209,7 @@ export interface PaginationConfig {
   pageSizeOptions?: number[];
   showTotal?: boolean;
   showPageSizeSelector?: boolean;
-  /** Show the page jump control when there are at least two pages. Defaults to false. */
+  /** Show the page jump control when there are at least two pages. Defaults to true for numbered, false for classic. */
   showPageJump?: boolean;
 }
 
@@ -453,6 +455,7 @@ export interface ResolvedGridOptions<TData = any> extends EventHandlers<TData> {
   pinnedTopRowData: TData[];
   pinnedBottomRowData: TData[];
   paginationEnabled: boolean;
+  paginationVariant: "classic" | "numbered";
   paginationMode: "client" | "server";
   paginationPage: number;
   paginationTotal: number;
@@ -460,7 +463,7 @@ export interface ResolvedGridOptions<TData = any> extends EventHandlers<TData> {
   paginationPageSizeOptions: number[];
   paginationShowTotal: boolean;
   paginationShowSizeSelector: boolean;
-  paginationShowPageJump: boolean;
+  paginationShowPageJump: boolean | undefined;
   watermarkEnabled: boolean;
   watermarkConfig: WatermarkConfig | null;
   suppressWarnings: boolean;

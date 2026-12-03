@@ -119,9 +119,10 @@ function resolveDataAndLayout<TData>(options: GridOptions<TData>, size: GridSize
 }
 
 const defaultPagination = () => ({
+  paginationVariant: "classic" as "classic" | "numbered",
   paginationEnabled: true, paginationMode: "client" as "client" | "server", paginationPage: 1,
   paginationTotal: 0, paginationPageSize: 20, paginationPageSizeOptions: [10, 20, 50, 100],
-  paginationShowTotal: true, paginationShowSizeSelector: true, paginationShowPageJump: false
+  paginationShowTotal: true, paginationShowSizeSelector: true, paginationShowPageJump: undefined as boolean | undefined
 });
 
 type ResolvedPagination = ReturnType<typeof defaultPagination>;
@@ -137,6 +138,7 @@ export function resolvePagination(pagination: GridOptions["pagination"], previou
   return {
     // Track the requested setting. Infinite data gates only the effective pagination state.
     paginationEnabled: pagination !== false,
+    paginationVariant: config.variant === "classic" || config.variant === "numbered" ? config.variant : previous.paginationVariant,
     paginationMode: mode,
     paginationPage: finiteAtLeast(config.page, previousPage, 1, true),
     paginationTotal: finiteAtLeast(config.total, previous.paginationTotal, 0, true),

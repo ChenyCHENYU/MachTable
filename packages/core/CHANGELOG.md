@@ -1,5 +1,11 @@
 # @agile-team/mach-table
 
+## 0.42.13
+
+### Patch Changes
+
+- 分页总条数统一靠左。`pagination.variant: "numbered"` 提供可点击的有限数字页码，`"classic"` 保留原有翻页操作。两种模式支持窄容器布局，切换样式保留当前页和页长。
+
 ## 0.42.12
 
 ### Patch Changes
