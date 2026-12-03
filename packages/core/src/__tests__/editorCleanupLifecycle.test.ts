@@ -55,6 +55,63 @@ function grid(
 }
 
 describe("editor cleanup ownership", () => {
+  it.each(["cell", "fullRow"] as const)("keeps the replacement %s validation when a validator synchronously starts it", async (editType) => {
+    let rejectOld!: (error: Error) => void, resolveNew!: (valid: true) => void;
+    const oldValidation = new Promise<true>((_, reject) => { rejectOld = reject; });
+    const newValidation = new Promise<true>((resolve) => { resolveNew = resolve; });
+    let startedReplacement = false;
+    let replacement: Promise<boolean> | undefined;
+    const { api, host } = grid({}, {
+      editType, rowBuffer: 2,
+      columnDefs: [{
+        field: "a", editable: true,
+        validate(value) {
+          if (value !== "old draft") return newValidation;
+          void api.editing.stop({ cancel: true });
+          startedReplacement = api.editing.startCell({ rowIndex: 1, colId: "a" });
+          if (!startedReplacement) return oldValidation;
+          host.querySelector<HTMLInputElement>(".mach-editor-input")!.value = "new draft";
+          replacement = api.editing.stop();
+          return oldValidation;
+        }
+      }]
+    });
+    try {
+      await api.whenReady();
+      expect(api.editing.startCell({ rowIndex: 0, colId: "a" })).toBe(true);
+      host.querySelector<HTMLInputElement>(".mach-editor-input")!.value = "old draft";
+      const stale = api.editing.stop();
+      expect(startedReplacement).toBe(true);
+      expect(replacement).toBeDefined();
+      expect(api.editing.stop()).toBe(replacement);
+      await expect(stale).resolves.toBe(false);
+      rejectOld(new Error("obsolete validation"));
+      resolveNew(true);
+      await expect(replacement).resolves.toBe(true);
+      expect(api.rows.getById("0")?.data?.a).toBe("a-0");
+      expect(api.rows.getById("1")?.data?.a).toBe("new draft");
+      expect(api.diagnostics.get().recentErrors).toHaveLength(0);
+    } finally { api.destroy(); }
+  });
+
+  it.each(["cell", "fullRow"] as const)("does not re-enter the same %s validation from its callback", async (editType) => {
+    let recursive: Promise<boolean> | undefined;
+    const validate = vi.fn(() => {
+      recursive = api.editing.stop();
+      return recursive.then(() => true as const);
+    });
+    const { api, host } = grid({}, { editType, columnDefs: [{ field: "a", editable: true, validate }] });
+    try {
+      await api.whenReady();
+      expect(api.editing.startCell({ rowIndex: 0, colId: "a" })).toBe(true);
+      host.querySelector<HTMLInputElement>(".mach-editor-input")!.value = "changed";
+      await expect(api.editing.stop()).resolves.toBe(true);
+      await expect(recursive).resolves.toBe(false);
+      expect(validate).toHaveBeenCalledOnce();
+      expect(api.rows.getById("0")?.data?.a).toBe("changed");
+    } finally { api.destroy(); }
+  });
+
   it.each(["cell", "row"] as const)("preserves a new %s session and its async stop task when the old value setter replaces the edit", async (replacement) => {
     let resolveOld!: (valid: true) => void, resolveNew!: (valid: true) => void;
     const oldValidation = new Promise<true>((resolve) => { resolveOld = resolve; });

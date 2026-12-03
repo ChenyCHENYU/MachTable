@@ -29,6 +29,8 @@ export const DEFAULT_LOCALE = {
   resetAll: "重置全部",
   autoSizeAll: "全部自适应",
   columnSettings: "列设置",
+  columnFilter: "筛选",
+  columnFilterActive: "筛选已生效",
   totalLabel: "合计",
   totalRowsLabel: "共 {n} 行",
   menuCopy: "复制",
@@ -50,6 +52,7 @@ export const DEFAULT_LOCALE = {
   pagePrev: "上一页",
   pageNext: "下一页",
   pageLast: "末页",
+  pageJump: "跳至页码",
   requestFailed: "数据加载失败",
   requestFailedHint: "请检查网络后重试",
   actionView: "查看",
@@ -99,6 +102,8 @@ export const LOCALE_EN: MachTableLocale = {
   resetAll: "Reset All",
   autoSizeAll: "Fit All",
   columnSettings: "Column Settings",
+  columnFilter: "Filter",
+  columnFilterActive: "Filter active",
   totalLabel: "Total",
   totalRowsLabel: "{n} rows",
   menuCopy: "Copy",
@@ -120,6 +125,7 @@ export const LOCALE_EN: MachTableLocale = {
   pagePrev: "Previous",
   pageNext: "Next",
   pageLast: "Last",
+  pageJump: "Go to page",
   requestFailed: "Unable to load data",
   requestFailedHint: "Check your connection and try again",
   actionView: "View",
@@ -140,24 +146,11 @@ export const LOCALE_EN: MachTableLocale = {
   rowDragRejected: "This destination is unavailable"
 };
 
-const MATCH_LOCALE_KEYS: Record<string, MachTableLocaleKey> = {
-  contains: "matchContains",
-  notContains: "matchNotContains",
-  equals: "matchEquals",
-  notEquals: "matchNotEquals",
-  startsWith: "matchStartsWith",
-  endsWith: "matchEndsWith",
-  blank: "matchBlank",
-  notBlank: "matchNotBlank",
-  lessThan: "matchLessThan",
-  lessThanOrEqual: "matchLessThanOrEqual",
-  greaterThan: "matchGreaterThan",
-  greaterThanOrEqual: "matchGreaterThanOrEqual",
-  inRange: "matchInRange"
-};
-
 export function matchLocaleKey(match: string): MachTableLocaleKey {
-  return MATCH_LOCALE_KEYS[match] ?? ("matchEquals");
+  const first = match.charAt(0);
+  if (first !== first.toLowerCase()) return "matchEquals";
+  const key = `match${first.toUpperCase()}${match.slice(1)}` as MachTableLocaleKey;
+  return Object.prototype.hasOwnProperty.call(DEFAULT_LOCALE, key) ? key : "matchEquals";
 }
 
 export function formatText(template: string, n: number | string): string {

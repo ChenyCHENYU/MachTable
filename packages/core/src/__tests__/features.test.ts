@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGrid, LOCALE_EN } from "../index";
 import type { GridApi, ColDef } from "../index";
+import { GridCore } from "../core/gridCore";
 
 interface Row {
   id: string;
@@ -254,6 +255,93 @@ describe("row span", () => {
 });
 
 describe("summary footer", () => {
+  it("reuses the column window and all-column results across pixel scrolling", () => {
+    const host = createHost();
+    const centerColumns: ColDef<Row>[] = Array.from({ length: 60 }, (_, index) => ({
+      colId: `c${index}`, field: "score", headerName: "Q", width: 80
+    }));
+    const columnDefs: ColDef<Row>[] = [
+      { colId: "left", field: "score", width: 88, pinned: "left" }, ...centerColumns,
+      { colId: "right", field: "score", width: 88, pinned: "right" }
+    ];
+    const summaryMethod = vi.fn(({ colId, values }: { colId: string; values: unknown[] }) => `${colId}: ${values[0]}`);
+    const grid = new GridCore<Row>(host, {
+      rowKey: "id", pagination: false, rowNumber: false, columnLayout: "normal", showSummary: true,
+      columnDefs, rowData: [{ id: "one", name: "a", score: 3 }], summaryMethod
+    });
+    try {
+      const viewport = grid.skeleton.bodyViewports.center;
+      Object.defineProperties(viewport, { clientWidth: { value: 640 }, clientHeight: { value: 300 } });
+      summaryMethod.mockClear();
+      grid.api.view.refreshLayout();
+      expect(summaryMethod.mock.calls.map(([params]) => params.colId)).toEqual(columnDefs.map(column => column.colId));
+      summaryMethod.mockClear();
+
+      viewport.scrollLeft = 1610;
+      grid.bodyRenderer.syncScroll();
+      const center = host.querySelector(".mach-footer-row--center")!;
+      const cells = center.querySelectorAll<HTMLElement>(".mach-footer-cell");
+      expect(cells).toHaveLength(13);
+      expect(cells[0].textContent).toBe("c18: 3");
+      expect(cells[0].style.left).toBe("1440px");
+      expect(cells[0].getAttribute("aria-colindex")).toBe("20");
+      expect(host.querySelector<HTMLElement>(".mach-footer-row--right")?.style.width).toBe("88px");
+
+      viewport.scrollLeft = 1612;
+      grid.bodyRenderer.syncScroll();
+      expect((center.firstElementChild as HTMLElement).style.transform).toBe("translateX(-1612px)");
+      expect(center.querySelector(".mach-footer-cell")).toBe(cells[0]);
+      expect(summaryMethod).not.toHaveBeenCalled();
+
+      grid.api.rows.setData([{ id: "two", name: "b", score: 7 }]);
+      expect(center.textContent).toContain("c18: 7");
+      expect(summaryMethod).toHaveBeenCalledTimes(columnDefs.length);
+
+      grid.api.updateOptions({ showSummary: false });
+      expect((center.parentElement as HTMLElement).style.display).toBe("none");
+      viewport.scrollLeft = 2410;
+      grid.bodyRenderer.syncScroll();
+      grid.api.updateOptions({ showSummary: true });
+      expect((center.firstElementChild as HTMLElement).style.transform).toBe("translateX(-2410px)");
+      expect(center.querySelector(".mach-footer-cell")?.textContent).toBe("c28: 7");
+    } finally {
+      grid.destroy();
+      host.remove();
+    }
+  });
+
+  it.each(["narrower schema", "same column count", "destroy"] as const)("retains summary ownership across %s inside its callback", async action => {
+    const host = createHost();
+    let change = false;
+    const calculated: string[] = [];
+    const next: ColDef<Row>[] = action === "narrower schema" ? [{ field: "dept" }] : [{ field: "dept" }, { field: "id" }];
+    const api = createGrid<Row>(host, {
+      rowKey: "id", rowNumber: false, pagination: false, showSummary: true,
+      columnDefs: [{ field: "name" }, { field: "score" }], rowData: [{ id: "1", name: "n", dept: "d", score: 3 }],
+      summaryMethod: ({ colId }) => {
+        calculated.push(colId);
+        if (change) {
+          change = false;
+          if (action === "destroy") api.destroy();
+          else api.columns.setDefinitions(next);
+        }
+        return `summary:${colId}`;
+      }
+    });
+    try {
+      await api.whenReady();
+      calculated.length = 0;
+      change = true;
+      api.view.refreshLayout();
+      const fields = action === "destroy" ? [] : next.map(column => column.field!);
+      expect(calculated).toEqual(["name", ...fields]);
+      expect(Array.from(host.querySelectorAll(".mach-footer-cell"), cell => cell.textContent)).toEqual(fields.map(field => `summary:${field}`));
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("renders summary values per column", () => {
     const host = createHost();
     const api: GridApi<Row> = createGrid<Row>(host, {
@@ -642,9 +730,84 @@ describe("tree data", () => {
     expect(api.hierarchy.isTreeRowLoading("parent")).toBe(false);
     expect(api.rows.getCount()).toBe(2);
     expect(api.rows.getById("child")?.data?.name).toBe("Child");
-    expect(loaded).toHaveBeenCalledTimes(1);
+    expect(loaded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      rowNode: expect.objectContaining({ treeChildrenLoaded: true, treeLoading: false })
+    }));
     await api.hierarchy.loadTreeChildren("parent");
     expect(loadTreeChildren).toHaveBeenCalledTimes(1);
+    api.destroy();
+  });
+
+  it("extends a checked lazy parent to its selectable children before publishing selection", async () => {
+    const observed: string[][] = [];
+    const api = createGrid<Row>(createHost(), {
+      columnDefs: [{ checkboxSelection: true, colId: "sel", selectable: ({ data, rowIndex }) => data?.id !== "blocked" && rowIndex >= 0 }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }, { id: "other", name: "Other" }],
+      treeData: true,
+      rowSelection: "multiple",
+      rowKey: "id",
+      isTreeRowExpandable: ({ data }) => data.hasChildren === true,
+      loadTreeChildren: async () => [{ id: "eligible", name: "Child" }, { id: "blocked", name: "Blocked" }],
+      onSelectionChanged: (event) => {
+        const child = event.api.rows.getById("eligible");
+        expect(child ? [child.rowIndex, child.selected] : null).toEqual(child ? [1, true] : null);
+        observed.push(event.selectedNodes.map(({ id }) => id));
+      }
+    });
+
+    api.selection.setById("p");
+    api.selection.setById("other", true, false);
+    api.hierarchy.setRowExpanded("p", true);
+    await api.hierarchy.loadTreeChildren("p");
+    expect(api.selection.getIds().sort()).toEqual(["eligible", "other", "p"]);
+    expect(observed).toEqual([["p"], ["p", "other"], ["p", "eligible", "other"]]);
+    api.destroy();
+  });
+
+  it.each([true, false])("honors current parent selection and cascade setting (%s) on lazy completion", async (cascade) => {
+    let resolveChildren!: (children: Row[]) => void;
+    const host = createHost();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name" }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }],
+      treeData: true,
+      rowSelection: "multiple",
+      autoCheckedChildren: cascade,
+      rowKey: "id",
+      loadTreeChildren: () => new Promise((resolve) => { resolveChildren = resolve; })
+    });
+    api.selection.setById("p");
+    const request = api.hierarchy.loadTreeChildren("p");
+    await Promise.resolve();
+    if (cascade) api.selection.setById("p", false);
+    resolveChildren([{ id: "child", name: "Child" }]);
+    await request;
+    expect(api.selection.getIds()).toEqual(cascade ? [] : ["p"]);
+    api.destroy();
+  });
+
+  it("ignores a superseded lazy response and keeps loaded child selection by stable ID", async () => {
+    let settleStale!: (children: Row[]) => void;
+    const loadTreeChildren = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { settleStale = resolve; }))
+      .mockResolvedValueOnce([{ id: "child", name: "Child" }])
+      .mockResolvedValueOnce([{ id: "child", name: "Updated" }, { id: "new", name: "New" }]);
+    const api = createGrid<Row>(createHost(), {
+      columnDefs: [{ field: "name" }],
+      rowData: [{ id: "p", name: "Parent", hasChildren: true }],
+      treeData: true,
+      rowSelection: "multiple",
+      rowKey: "id",
+      loadTreeChildren
+    });
+    api.selection.setById("p");
+    const stale = api.hierarchy.loadTreeChildren("p");
+    await Promise.resolve();
+    await api.hierarchy.loadTreeChildren("p", { force: true });
+    settleStale([{ id: "stale", name: "Stale" }]);
+    await expect(stale).resolves.toEqual([]);
+    expect(api.selection.getIds()).toEqual(["p", "child"]);
+    await api.hierarchy.loadTreeChildren("p", { force: true });
+    expect(api.selection.getRows().map(({ name }) => name)).toEqual(["Updated"]);
     api.destroy();
   });
 
@@ -741,10 +904,16 @@ describe("locale", () => {
     const api: GridApi<Row> = createGrid<Row>(host, {
       columnDefs: [{ field: "name", headerName: "Name", filter: "text" }],
       rowData: [{ id: "1", name: "a" }],
+      columnMenu: true,
       locale: LOCALE_EN,
       rowKey: (row) => row.id
     });
-    const filterBtn = host.querySelector(".mach-filter-btn") as HTMLButtonElement;
+    const filterBtn = host.querySelector<HTMLButtonElement>(".mach-filter-btn")!;
+    const menuBtn = host.querySelector<HTMLButtonElement>(".mach-menu-btn")!;
+    expect(filterBtn.title).toBe("Name · Filter");
+    expect(menuBtn.title).toBe("Name · Column Settings");
+    expect(filterBtn.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(menuBtn.getAttribute("aria-haspopup")).toBe("dialog");
     filterBtn.click();
     const panel = document.querySelector(".mach-filter-panel") as HTMLElement;
     expect(panel).toBeTruthy();
@@ -784,7 +953,8 @@ describe("locale", () => {
       locale: LOCALE_EN,
       rowKey: (row) => row.id
     });
-    host.querySelector<HTMLButtonElement>(".mach-filter-btn")!.click();
+    const filterBtn = host.querySelector<HTMLButtonElement>(".mach-filter-btn")!;
+    filterBtn.click();
     const panel = document.querySelector<HTMLElement>(".mach-filter-panel")!;
     const beta = [...panel.querySelectorAll<HTMLLabelElement>(".mach-filter-set-item")]
       .find((label) => label.textContent === "beta")!;
@@ -799,7 +969,51 @@ describe("locale", () => {
 
     expect(api.filtering.getModel()).toEqual({ name: { type: "set", values: ["alpha", "gamma"] } });
     expect(api.rows.getCount()).toBe(2);
+    expect(filterBtn.title).toBe("Name · Filter active");
+    expect(filterBtn.getAttribute("aria-label")).toBe(filterBtn.title);
+    api.filtering.setModel(null);
+    expect(filterBtn.title).toBe("Name · Filter");
     api.destroy();
+  });
+
+  it("keeps a filter open when its own dropdown covers the filter trigger", async () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name", filter: "text" }], rowData: [{ id: "1", name: "a" }]
+    });
+    const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    try {
+      const anchor = host.querySelector<HTMLButtonElement>(".mach-filter-btn")!;
+      anchor.click();
+      const panel = document.querySelector<HTMLElement>(".mach-filter-panel")!;
+      const trigger = panel.querySelector<HTMLButtonElement>(".mach-filter-select-trigger")!;
+      vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 10, width: 20 }));
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 100, width: 20 }));
+      trigger.click();
+      const option = document.querySelector<HTMLButtonElement>(".mach-filter-listbox [role=option]")!;
+      let headerHit: Element = option;
+      const hitTest = vi.fn((x: number) => x === 20 ? headerHit : trigger);
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hitTest });
+
+      anchor.parentElement!.dispatchEvent(new Event("transitionend", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(32);
+      expect(hitTest).toHaveBeenCalledWith(20, 0);
+      expect(panel.isConnected).toBe(true);
+      expect(option.isConnected).toBe(true);
+
+      headerHit = host;
+      window.dispatchEvent(new Event("resize"));
+      await vi.advanceTimersByTimeAsync(32);
+      expect(panel.isConnected).toBe(false);
+      expect(option.isConnected).toBe(false);
+    } finally {
+      api.destroy();
+      host.remove();
+      if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+      vi.useRealTimers();
+    }
   });
 
   it("keeps numeric, string and null set-filter values distinct", () => {

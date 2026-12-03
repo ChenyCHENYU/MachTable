@@ -11,7 +11,7 @@
 | `headerName` | `string` | `field` | 表头文本 |
 | `align` | `"left" \| "center" \| "right"` | `"center"` | 单元格内容默认居中；可按列显式覆盖为左对齐或右对齐 |
 | `headerAlign` | `"left" \| "center" \| "right"` | 跟随 `align` | 表头文本对齐（独立于单元格） |
-| `headerTooltip` | `string` | — | 表头 title 提示 |
+| `headerTooltip` | `string` | — | 单列原生 title 提示，优先于表级 `headerTooltips`；空字符串关闭该列说明 |
 | `headerClass` | `string \| string[]` | — | 表头附加类名 |
 | `headerComponent` | `(p) => string \| HTMLElement \| { el, destroy }` | — | 自定义表头内容 |
 
@@ -66,7 +66,7 @@
 | --- | --- | --- |
 | `editable` | `boolean \| (p) => boolean` | 可编辑开关；粘贴/填充/Delete 只写可编辑格 |
 | `cellEditor` | `"text" \| "number" \| "date" \| "select" \| 工厂函数 \| 注册名` | 编辑器。内置按值类型自动推断；date 编辑保留原值时间部分 |
-| `cellEditorParams` | `{ values: (string \| number)[] }` | select 编辑器选项 |
+| `cellEditorParams` | `{ values?, options? }` | select 编辑器选项。`values` 传原值，`options` 传 `{ label, value }` |
 | `validate` | `(newValue, p) => string \| true \| null \| undefined \| Promise<…>` | 校验：返回字符串时显示错误并拒绝该次写入；支持异步结果 |
 | `singleClickEdit` | `boolean` | 列级单击编辑 |
 
@@ -140,5 +140,7 @@ const columns = [
 `status` 复用主题标签，支持 `success/warning/danger/info/neutral` 及 CSS 颜色；未知代码保持中性，`0/false` 保留。formatter 的文字可参与默认语义匹配；显式 renderer 优先。状态配置只控制展示，导出继续遵循原有列值政策。
 
 普通布局尊重显式 `width` 和拖动后的宽度；`autoWidth: false` 保留原默认 150px。显式选择 `columnLayout: "fit"` 时仍按首选宽度比例铺满，360px 限制的是内容首选宽度，实际铺满仍遵循显式 minWidth/maxWidth；配置 `flex` 则主动允许本列吸收余量。手动调宽、列状态恢复及主动 `columns.fit()` 不受自动默认上限限制。更新数据或刷新单元格会重新测量，普通布局刷新复用结果。
+
+默认对已加载数据每列最多测量 100 行，优先纳入当前客户端分页和远程视口中的已加载行。客户端只切换页码时，新页的较长文本可以拓宽列，切回较短页时保留已经得到的宽度。更换数据或列定义时重新评估。样本以格式化文本和状态标签为准。超出列宽时可悬停读取完整文本，也可以为长文本列设置 `maxWidth`、`wrapText`。
 
 表头默认完整展示，不省略。初始布局、fit、列宽恢复、API、鼠标和 Alt+方向键统一以完整标题及排序/筛选/列工具控件为最小宽度；显式 width/minWidth/maxWidth 不能把标题压窄，空间不足时表格内部横向滚动。360px 上限仅作用于数据内容的首选宽度，不截断表头。复杂自定义表头请显式提供 minWidth。

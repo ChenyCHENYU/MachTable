@@ -40,7 +40,31 @@ export function bindDismissListeners(active: boolean, mouseDown: (event: MouseEv
   bindListeners(document, active, { mousedown: mouseDown, keydown: keyDown }, true);
 }
 
-/** Keeps body-mounted overlays visually scoped to their owning grid instance. */
+export function handlePortalMenuKey(event: KeyboardEvent, panel: HTMLElement, close: (restoreFocus: boolean) => void): void {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(true);
+    return;
+  }
+  if (event.key !== "Tab" && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const buttons = [...panel.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+  if (buttons.length === 0) return;
+  const current = buttons.indexOf(panel.ownerDocument.activeElement as HTMLButtonElement);
+  if (event.key === "Tab") {
+    if ((!event.shiftKey && current === buttons.length - 1) || (event.shiftKey && current <= 0)) {
+      event.preventDefault();
+      buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
+    }
+    return;
+  }
+  event.preventDefault();
+  const delta = event.key === "ArrowDown" ? 1 : -1;
+  buttons[(current + delta + buttons.length) % buttons.length].focus();
+}
+
+/** Keeps portalled overlays visually scoped to their owning grid instance. */
 export function applyPortalTheme(portal: HTMLElement, source: HTMLElement | null): void {
   portal.classList.add("mach-portal");
   if (!source) return;
@@ -54,18 +78,62 @@ export function applyPortalTheme(portal: HTMLElement, source: HTMLElement | null
   portal.style.colorScheme = styles.colorScheme;
 }
 
+const themedPortals = new WeakMap<HTMLElement, Set<HTMLElement>>();
+const portalOwners = new WeakMap<HTMLElement, HTMLElement>();
+
+export function mountThemedPortal(panel: HTMLElement, source: HTMLElement | null, parent: HTMLElement = document.body): void {
+  applyPortalTheme(panel, source);
+  parent.appendChild(panel);
+  if (!source) return;
+  const portals = themedPortals.get(source) ?? new Set<HTMLElement>();
+  portals.add(panel);
+  themedPortals.set(source, portals);
+  portalOwners.set(panel, source);
+}
+
+export function unmountThemedPortal(panel: HTMLElement | null): void {
+  if (!panel) return;
+  const owner = portalOwners.get(panel);
+  if (owner) themedPortals.get(owner)?.delete(panel);
+  portalOwners.delete(panel);
+  panel.remove();
+}
+
+export function syncPortalThemes(source: HTMLElement): void {
+  for (const panel of themedPortals.get(source) ?? []) applyPortalTheme(panel, source);
+}
+
 export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
-/** Place a measured body portal below its anchor, flipping above when space runs out. */
-export function positionAnchoredPortal(panel: HTMLElement, anchor: Element, gap = 4): void {
-  const rect = anchor.getBoundingClientRect();
+/** Keep interactive overlays in the modal's stacking and focus scope. */
+export function mountPortal(panel: HTMLElement, anchor: Element, source: HTMLElement | null): void {
+  const modal = '[aria-modal="true"],dialog[open]';
+  const parent = anchor.closest<HTMLElement>(modal) ?? source?.closest<HTMLElement>(modal);
+  mountThemedPortal(panel, source, parent ?? undefined);
+}
+
+/** Measure from the fixed containing block's origin, which can be inside a transformed modal. */
+export function positionAnchoredPortal(
+  panel: HTMLElement, anchor: Element | Pick<DOMRectReadOnly, "left" | "top" | "bottom">, gap = 4, fit = false
+): void {
+  const style = panel.style;
+  style.left = style.top = "0px";
+  if (fit) style.maxHeight = "";
+  const rect = "getBoundingClientRect" in anchor ? anchor.getBoundingClientRect() : anchor;
   const size = panel.getBoundingClientRect();
-  const below = rect.bottom + gap;
-  const top = below + size.height > window.innerHeight - 8 ? rect.top - size.height - gap : below;
-  panel.style.left = `${clamp(rect.left, 8, Math.max(8, window.innerWidth - size.width - 8))}px`;
-  panel.style.top = `${clamp(top, 8, Math.max(8, window.innerHeight - size.height - 8))}px`;
+  const below = window.innerHeight - rect.bottom - gap - 8;
+  const above = rect.top - gap - 8;
+  const flip = size.height > below && above > below;
+  const available = Math.max(0, flip ? above : below);
+  const scaleY = panel.offsetHeight / size.height || 1;
+  const height = fit ? Math.min(size.height, available) : size.height;
+  if (height < size.height) style.maxHeight = `${height * scaleY}px`;
+  const top = flip ? rect.top - height - gap : rect.bottom + gap;
+  const left = clamp(rect.left, 8, Math.max(8, window.innerWidth - size.width - 8));
+  style.left = `${(left - size.left) * (panel.offsetWidth / size.width || 1)}px`;
+  style.top = `${(clamp(top, 8, Math.max(8, window.innerHeight - height - 8)) - size.top) * scaleY}px`;
 }
 
 let uidCounter = 0;

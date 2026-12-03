@@ -77,6 +77,59 @@ describe("rich tooltip", () => {
   });
 });
 
+describe("header descriptions", () => {
+  it("resolves field, column ID and static descriptions and treats lookup values as plain text", () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const headerTooltips = Object.assign(Object.create({ inherited: "inherited text" }), {
+      name: "<strong>字段说明</strong>", display: "ID 说明", formula: "公式说明", status: "通用状态"
+    });
+    const api = createGrid(host, {
+      columnDefs: [
+        { field: "name", colId: "display" }, { colId: "formula" },
+        { field: "status", headerTooltip: "此列覆盖" }, { field: "inherited" }
+      ],
+      headerTooltips,
+      tooltipShowDelay: 0
+    });
+
+    try {
+      const hoverHeader = (id: string) => {
+        const header = host.querySelector<HTMLElement>(`.mach-header-cell[data-col-id="${id}"]`)!;
+        header.querySelector(".mach-header-label")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(1);
+        return header;
+      };
+      const tooltip = () => document.querySelector<HTMLElement>(".mach-tooltip");
+
+      const display = hoverHeader("display");
+      expect(tooltip()?.textContent).toBe("<strong>字段说明</strong>");
+      expect(tooltip()?.querySelector("strong")).toBeNull();
+      api.updateOptions({ headerTooltips: { display: "更新后的列说明", formula: "公式说明", status: "通用状态" } });
+      expect(tooltip()?.textContent).toBe("更新后的列说明");
+      expect(host.querySelector('.mach-header-cell[data-col-id="display"]')).toBe(display);
+
+      hoverHeader("formula");
+      expect(tooltip()?.textContent).toBe("公式说明");
+      expect(hoverHeader("status").getAttribute("title")).toBe("此列覆盖");
+      expect(tooltip()).toBeNull();
+
+      api.updateOptions({ headerTooltips });
+      hoverHeader("inherited");
+      expect(tooltip()).toBeNull();
+      hoverHeader("display");
+      expect(tooltip()?.textContent).toBe("<strong>字段说明</strong>");
+      api.updateOptions({ headerTooltips: undefined });
+      expect(tooltip()).toBeNull();
+      hoverHeader("display");
+      expect(tooltip()).toBeNull();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+});
+
 describe("flash on change", () => {
   it("adds flash class after edit and after undo", () => {
     const host = createHost();
@@ -209,6 +262,7 @@ describe("colSpan", () => {
     });
     const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
     Object.defineProperty(viewport, "clientWidth", { value: 400 });
+    api.view.refreshLayout();
     const anchor = cellAt(host, 0, "c0");
     const widthChanges = new MutationObserver(() => {});
     widthChanges.observe(anchor, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });

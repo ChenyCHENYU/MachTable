@@ -7,7 +7,7 @@ export { defineVueColumns } from "./columns";
 export { defineVueTableConfig } from "./configuration";
 export type { VueCellRender, VueColDef, VueColDefGroup, VueColumnDefinition } from "./columns";
 export { useMachTable } from "./useMachTable";
-export type { UseMachTableReturn } from "./useMachTable";
+export type { UseMachTableOptions, UseMachTableReturn, UseMachTableSelectionReturn } from "./useMachTable";
 export { MachTablePlugin } from "./plugin";
 export type { MachTablePluginOptions } from "./plugin";
 export {

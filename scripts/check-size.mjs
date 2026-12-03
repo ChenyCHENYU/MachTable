@@ -23,6 +23,32 @@ const artifactPaths = {
     .map(name => [name, [`packages/core/dist/${name}.js`]])),
   workbenchCss: ["packages/core/dist/workbench.css"], serverCss: ["packages/core/dist/server-side.css"]
 };
+
+const { metafile: { inputs: artifactGraph } } = await build({
+  absWorkingDir: root,
+  entryPoints: Object.values(artifactPaths).flat(),
+  outbase: root,
+  outdir: resolve(root, "dist-size-check"),
+  bundle: true,
+  format: "esm",
+  packages: "external",
+  // Measure published files without resolving workspace source aliases.
+  tsconfigRaw: {},
+  metafile: true,
+  write: false,
+  logLevel: "error"
+});
+
+function staticArtifactFiles(entries) {
+  const files = new Set(entries);
+  for (const file of files) {
+    for (const dependency of artifactGraph[file].imports) {
+      if (!dependency.external && dependency.kind !== "dynamic-import") files.add(dependency.path);
+    }
+  }
+  return files;
+}
+
 const budgets = Object.entries(artifactPaths).map(([key, paths]) => {
   const [label, limit] = gzipBudgets[key];
   return [label, paths, limit];
@@ -30,9 +56,9 @@ const budgets = Object.entries(artifactPaths).map(([key, paths]) => {
 
 let failed = false;
 for (const [label, paths, limit] of budgets) {
-  const contents = await Promise.all(paths.map((path) => readFile(new URL(`../${path}`, import.meta.url))));
-  // Summing each output's gzip size is a conservative upper bound because HTTP
-  // serves split chunks independently and consumers may load every public entry.
+  const files = staticArtifactFiles(paths);
+  const contents = await Promise.all(Array.from(files, (file) => readFile(resolve(root, file))));
+  // Browser files are compressed separately. Count each static chunk once per entry budget.
   const size = contents.reduce((total, content) => total + gzipSync(content).byteLength, 0);
   const status = size <= limit ? "OK" : "OVER";
   console.log(`${status.padEnd(4)} ${label.padEnd(20)} ${size} / ${limit} bytes gzip`);

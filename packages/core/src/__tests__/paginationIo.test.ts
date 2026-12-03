@@ -51,6 +51,7 @@ describe("pagination", () => {
     expect(bar.style.display).toBe("");
     expect(bar.textContent).toContain("共 55 条");
     expect(bar.textContent).toContain("1 / 3");
+    expect(bar.querySelector(".mach-pagination-jump")).toBeNull();
     const nativeSize = bar.querySelector<HTMLSelectElement>(".mach-pagination-size")!;
     const sizeTrigger = bar.querySelector<HTMLButtonElement>(".mach-pagination-size-control .mach-select-trigger")!;
     expect(nativeSize.hidden).toBe(true);
@@ -100,6 +101,93 @@ describe("pagination", () => {
     api.pagination.setPage(2);
     const firstRow = host.querySelector('.mach-row[data-index="0"]') as HTMLElement;
     expect(firstRow.textContent?.trimStart().startsWith("21")).toBe(true);
+    api.destroy();
+  });
+
+  it("jumps by keyboard or button, synchronizes page changes and ignores invalid input", () => {
+    const { api, host } = createPagedGrid(155, { showPageJump: true });
+    const listener = vi.fn();
+    api.on("paginationChanged", listener);
+    const jump = host.querySelector<HTMLElement>(".mach-pagination-jump")!;
+    const input = jump.querySelector("input")!;
+    const confirm = jump.querySelector("button")!;
+    const enter = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    };
+
+    expect(input.value).toBe("1");
+    enter("5");
+    expect(api.rows.getAt(0)?.data?.id).toBe("r80");
+    expect(listener).toHaveBeenCalledTimes(1);
+    for (const value of ["5", "  ", "text", "2.5", "2e1", "-2"]) {
+      enter(value);
+      expect(input.value).toBe("5");
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
+    input.value = "4";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(input.value).toBe("5");
+
+    input.value = "999";
+    confirm.click();
+    expect(input.value).toBe("8");
+    enter("0");
+    expect(input.value).toBe("1");
+    api.pagination.setPage(3);
+    expect(input.value).toBe("3");
+    api.rows.setData(makeRows(5));
+    expect(host.querySelector(".mach-pagination-jump")).toBeNull();
+    api.rows.setData(makeRows(155));
+    expect(host.querySelector<HTMLInputElement>(".mach-pagination-jump input")?.value).toBe("1");
+    api.destroy();
+  });
+
+  it("creates and removes the optional jump control when pagination options change", () => {
+    const { api, host } = createPagedGrid(100);
+    api.pagination.setPage(2);
+    const listener = vi.fn();
+    api.on("paginationChanged", listener);
+    const sizes = [10, 10, 0];
+    api.updateOptions({ pagination: { showPageJump: true, showTotal: false, showPageSizeSelector: false, pageSizeOptions: sizes } });
+    expect(host.querySelector(".mach-pagination-jump")).toBeTruthy();
+    expect(api.pagination.getPage()).toBe(2);
+    expect(api.rows.getAt(0)?.data?.id).toBe("r20");
+    expect(host.querySelector<HTMLElement>(".mach-pagination-total")?.hidden).toBe(true);
+    expect(host.querySelector(".mach-pagination-size-control")).toBeNull();
+    api.updateOptions({ pagination: { showPageJump: false, showTotal: true, showPageSizeSelector: true } });
+    expect(host.querySelector(".mach-pagination-jump")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".mach-pagination-total")?.hidden).toBe(false);
+    expect(host.querySelector(".mach-pagination-size-control")).toBeTruthy();
+    expect(listener).not.toHaveBeenCalled();
+    api.pagination.setPageSize(17);
+    expect(host.querySelector<HTMLSelectElement>("select.mach-pagination-size")?.value).toBe("17");
+    expect(sizes).toEqual([10, 10, 0]);
+    api.destroy();
+  });
+
+  it("notifies server pagination listeners after the new rows are accepted and preserves remote mode on visual changes", () => {
+    const { api } = createPagedGrid(2, { mode: "server", page: 1, pageSize: 2, total: 6 });
+    const observed: unknown[] = [];
+    api.on("paginationChanged", (event) => observed.push([event.page, event.total, api.rows.getAt(0)?.data?.id, event.source]));
+    api.updateOptions({ rowData: makeRows(6).slice(2, 4), pagination: { page: 2, total: 8 } });
+    api.updateOptions({ pagination: { showPageJump: true } });
+    expect(observed).toEqual([[2, 8, "r2", "options"]]);
+    expect(api.getOption("pagination")).toMatchObject({ mode: "server", page: 2, total: 8, showPageJump: true });
+    api.destroy();
+  });
+
+  it("keeps requested pagination when switching data sources and normalizes invalid sizes", () => {
+    const { api } = createPagedGrid(6, { pageSize: 3 });
+    api.updateOptions({ datasource: { getRows: () => undefined } });
+    expect(api.pagination.isEnabled()).toBe(false);
+    api.updateOptions({ datasource: undefined, pagination: { pageSize: 2 } });
+    expect(api.pagination.isEnabled()).toBe(true);
+    expect(api.pagination.getPageCount()).toBe(3);
+    expect(api.rows.getCount()).toBe(2);
+    api.updateOptions({ pagination: { pageSize: -5 } });
+    api.pagination.setPageSize(Infinity);
+    expect(api.pagination.getPageSize()).toBe(2);
     api.destroy();
   });
 
@@ -189,16 +277,23 @@ describe("pagination", () => {
     const api = createGrid(host, {
       columnDefs: [{ field: "id" }],
       rowData: [{ id: 21 }, { id: 22 }],
-      pagination: { mode: "server", page: 3, pageSize: 10, total: 42 },
+      pagination: { mode: "server", page: 3, pageSize: 10, total: 42, showPageJump: true },
       onPaginationChanged: listener
     });
     expect(api.rows.getCount()).toBe(2);
     expect(api.pagination.getPage()).toBe(3);
     expect(api.pagination.getPageCount()).toBe(5);
     expect(api.pagination.getTotalRowCount()).toBe(42);
-    api.pagination.setPage(4);
-    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ page: 4, total: 42 }));
-    api.updateOptions({ pagination: { mode: "server", page: 4, pageSize: 10, total: 33 } });
+    const input = host.querySelector<HTMLInputElement>(".mach-pagination-jump input")!;
+    const jump = host.querySelector<HTMLButtonElement>(".mach-pagination-go")!;
+    expect(input.value).toBe("3");
+    listener.mockClear();
+    input.value = "5";
+    jump.click();
+    jump.click();
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ page: 5, total: 42 }));
+    api.updateOptions({ pagination: { mode: "server", page: 4, pageSize: 10, total: 33, showPageJump: true } });
+    expect(input.value).toBe("4");
     expect(api.pagination.getPage()).toBe(4);
     expect(api.pagination.getPageCount()).toBe(4);
     api.destroy();
@@ -254,6 +349,28 @@ describe("watermark", () => {
 });
 
 describe("empty state", () => {
+  it("retains the filtered-empty action through layout and updates it with the locale", async () => {
+    const host = createHost();
+    const api = createGrid<Row>(host, { columnDefs: [{ field: "name" }], rowData: makeRows(2) });
+    try {
+      await api.whenReady();
+      api.filtering.setQuickText("no matches");
+      const reset = host.querySelector<HTMLButtonElement>(".mach-empty button")!;
+      const icon = host.querySelector(".mach-empty svg");
+      reset.focus();
+      api.view.refreshLayout();
+      expect(host.querySelector(".mach-empty button")).toBe(reset);
+      expect(host.querySelector(".mach-empty svg")).toBe(icon);
+      expect(document.activeElement).toBe(reset);
+      api.updateOptions({ locale: { noMatchingRows: "本次无匹配", clearFilters: "清除筛选" } });
+      expect(host.querySelector(".mach-empty__title")?.textContent).toBe("本次无匹配");
+      expect(host.querySelector(".mach-empty button")?.textContent).toBe("清除筛选");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("distinguishes local filtering from empty data and clears all filters with one event", () => {
     const host = createHost();
     const changed = vi.fn();
@@ -319,6 +436,57 @@ describe("empty state", () => {
 });
 
 describe("loading state", () => {
+  it.each(["noRows", null] as const)("keeps the new overlay when cleanup reenters during %s", async (replacement) => {
+    const host = createHost();
+    const releaseError = vi.fn();
+    const releaseLoading = vi.fn(() => api.view.setOverlay("error"));
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "id" }], rowData: makeRows(1), overlayNoRowsTemplate: "Previous empty request",
+      overlayLoadingTemplate: () => ({ el: document.createElement("span"), destroy: releaseLoading }),
+      overlayErrorTemplate: () => {
+        const el = document.createElement("span");
+        el.textContent = "Current error";
+        return { el, destroy: releaseError };
+      }
+    });
+    try {
+      await api.whenReady();
+      api.view.setOverlay("loading");
+      api.view.setOverlay(replacement);
+      expect(host.querySelector(".mach-overlay[role=alert]")?.textContent).toBe("Current error");
+      expect(releaseLoading).toHaveBeenCalledOnce();
+      expect(releaseError).not.toHaveBeenCalled();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(releaseError).toHaveBeenCalledOnce();
+  });
+
+  it("releases an unmounted overlay result when its factory replaces the current overlay", async () => {
+    const host = createHost();
+    const stale = document.createElement("span");
+    const cleanup = vi.fn();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "id" }], rowData: makeRows(1), overlayErrorTemplate: "Current error",
+      overlayLoadingTemplate: () => {
+        api.view.setOverlay("error");
+        return { el: stale, destroy: cleanup };
+      }
+    });
+    try {
+      await api.whenReady();
+      api.view.setOverlay("loading");
+      expect(host.querySelector(".mach-overlay[role=alert]")?.textContent).toBe("Current error");
+      expect(stale.isConnected).toBe(false);
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
   it("shows a polished accessible loading state by default", () => {
     const host = createHost();
     const api: GridApi<Row> = createGrid<Row>(host, {

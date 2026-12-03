@@ -1,6 +1,14 @@
 import type { ColDefGroup } from "../types/colDef";
 import type { Column } from "./column";
 
+export function collectLeafColumns<TData>(children: readonly (ColumnGroup<TData> | Column<TData>)[], out: Column<TData>[] = []): Column<TData>[] {
+  for (const child of children) {
+    if (child instanceof ColumnGroup) collectLeafColumns(child.children, out);
+    else out.push(child);
+  }
+  return out;
+}
+
 export class ColumnGroup<TData = any> {
   readonly groupId: string;
   readonly def: ColDefGroup<TData>;
@@ -16,11 +24,7 @@ export class ColumnGroup<TData = any> {
     return this.def.headerName ?? this.def.groupId ?? "";
   }
 
-  getLeafColumns(out: Column<TData>[] = []): Column<TData>[] {
-    for (const child of this.children) {
-      if (child instanceof ColumnGroup) child.getLeafColumns(out);
-      else out.push(child);
-    }
-    return out;
+  getLeafColumns(out?: Column<TData>[]): Column<TData>[] {
+    return collectLeafColumns(this.children, out);
   }
 }

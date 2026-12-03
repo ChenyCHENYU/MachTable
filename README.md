@@ -45,6 +45,8 @@ MachTable 为后台管理、工业台账、订单/工单、财务报表和低代
 | 治理 | 分层配置、命名预设、配置来源解释、领域化 API、版本化状态、稳定错误码、诊断快照 |
 | 安全 | CSV 公式注入防护、安全字段路径、Overlay 默认文本渲染、资源销毁与请求取消 |
 
+宽表的表头、正文、固定首末行及合计共享列虚拟窗口。横滚时保留仍在窗口内的固定行控件，合计复用已经计算好的结果。见[固定行与合计](./docs/recipes/pinned-rows.md)。
+
 服务端分页和无限数据源的全量导出使用 [`createRemoteExportRequest()`](./docs/recipes/remote-export.md) 固定请求范围，再由业务后端生成文件。原有 `api.io.exportCsv()`、可选 XLSX 扩展与工具栏行为不变。
 
 ## 安装：业务只装一个适配包
@@ -113,6 +115,8 @@ export function OrdersPage({ rows }: { rows: Order[] }) {
 
 Vue/React 默认使用 `list`：保留序号和内置分页，开启列筛选、列设置与列宽调整。复选框、状态条、右键菜单按业务需要再开启；不用先写配置文件。
 
+弹窗里的筛选和列设置自动跟随表头图标，空间不足时在面板内滚动。悬停可查看工具名称和筛选状态，完整条件仍在筛选面板中查看。
+
 ### 同页多张小明细
 
 ```vue
@@ -171,6 +175,8 @@ const options: GridOptions<Plan> = {
 
 上面的状态码仅是使用侧示例。规则按顺序取第一条命中结果，未命中的行沿用默认样式；支持主题语义色及自定义 `backgroundColor` / `color`。整行颜色覆盖固定列，兼容斑马纹、选择、明暗主题和虚拟滚动，数据更新后自动重算。
 
+选中行默认在最左侧显示主题色标识，复选框勾选和半选使用白色前景。
+
 拖拽提供固定手柄、来源行提示、跨列落点线、位置浮层、边缘自动滚动、Esc 取消和 Alt + ↑/↓ 键盘移动。默认自动调整扁平本地行顺序；存在列排序、树、分组、远程或外部处理模式时禁用自动重排。扁平数据由服务端维护顺序时使用 `applyRowDrag: false` 接收移动意图。`targetIndex` 是最终显示下标，旧 `toIndex` 保留插入边界语义；自动模式现在先移动再发出事件。
 
 完整配置、限制和升级事项见[行拖拽与条件整行颜色](./docs/recipes/row-presentation.md)。
@@ -214,6 +220,8 @@ Vanilla 示例包含高级筛选、修改审阅、分析、平面/树排序及�
 
 ## 显示策略与本地合计
 
+状态列可以直接声明 `{ field: "status", status: true }`，业务状态需要自定义颜色或文字时传入映射。状态标签只影响呈现，导出仍使用列值策略。完整示例见[操作列与状态列](./docs/recipes/action-columns.md)。
+
 页面把已准备好的标签与普通格式化函数组合到列上。MachTable 只接收同步函数与普通选项，不持有字典实例、加载服务或订阅协议。异步数据准备与刷新由项目管理。
 
 ```ts
@@ -242,6 +250,16 @@ const summary = summarizeRows(rows, {
 
 ## 有统一差异时再配置一次
 
+### 表头说明
+
+```vue
+<MachTable :header-tooltips="{ orderWeight: '客户订单确认的重量（吨）' }" />
+```
+
+说明按 `field` 匹配，缺项时按 `colId` 匹配。可直接传应用字典或接口转成的文本映射，单列 `headerTooltip` 可覆盖。React 和 Core 使用 `headerTooltips`。详见[表格配置](./docs/api/grid-options.md#呈现辅助信息与安全)。
+
+### 主题与场景
+
 标准主表和小明细已内置。项目希望统一主题、密度或明细上限时，再使用一个可选配置文件：
 
 ```ts
@@ -256,6 +274,8 @@ export default defineMachTableConfig({
 ```
 
 Vue 全局插件可直接 `app.use(MachTablePlugin)`，有配置才传第二个参数；React 对应可选的 `MachTableProvider`。应用 defaults → 选中的场景 → 单表 props 依次覆盖；已有同名自定义 preset 完整优先，显式继承内置时使用上面的 composer。
+
+`size: "compact"` 的默认行高和表头高度是 30px 和 34px。自定义尺寸用 `rowHeight` 与 `headerHeight`。项目可通过 `--mach-*` CSS 变量调整主题，在 Vue 用 `grid-class-name`、React 用 `gridClassName` 将覆盖限定到单表。详见[主题与密度](./docs/advanced/theming.md)。
 
 全局 `defaultPreset: false` 或单表 `preset={false}`（Vue 为 `:preset="false"`）可退出默认场景。场景切换会回退高度、分页与工具默认值，不额外清空业务排序、筛选或选择；改变列配置仍遵循原来的编辑器重建规则，应先保存或放弃未提交草稿。只读呈现不替代业务权限校验。
 
@@ -293,6 +313,8 @@ console.info(api.diagnostics.getPerformance());
 
 完整签名见 [GridApi](./docs/api/grid-api.md)。
 
+`rows.getCount()` 和 `rows.getAt(index)` 按当前展示位置读取。`rows.forEachDisplayed()` 在本地分页时遍历筛选排序后的跨页业务行。远程模式的遍历范围限于已加载数据，全量汇总与导出交给后端。见[行 API](./docs/api/grid-api.md#apirows)与[服务端导出](./docs/recipes/remote-export.md)。
+
 ## 按需加载与包边界
 
 | 入口 | 用途 |
@@ -311,6 +333,8 @@ Vue 可按项目覆盖率选择局部导入、同步全局插件或异步全局�
 
 Vue/React 默认 `list` 已开启列宽交互，`detail` 关闭；裸 Core 保留原有低层默认。列宽交互支持鼠标/触控拖动、双击自动宽度和键盘调整；不配置 `persistence` 时不会写入存储。
 
+自动列宽按表头和已加载的显示文本估算，每列最多测量 100 行。当前页和远程视口已加载的记录优先，纯横滚复用测宽结果。空间有余时自动列按自然宽的比例分配，结构列保持紧凑。自动布局、主动拟合、拖宽和状态恢复都使用完整表头的宽度下限。空间不足时在表格内横向滚动。图形和复杂操作列可显式配置宽度，长文本可设置 `maxWidth` 或 `wrapText`。详见[列定义](./docs/api/col-def.md)与[列宽和偏好](./docs/recipes/column-state.md)。
+
 ```ts
 const options = {
   // 只保存列宽、顺序、显隐和固定；排序使用独立 "sort" 区段
@@ -325,6 +349,8 @@ const options = {
 单元格编辑默认提供轻量编辑提示与就地对勾/取消；鼠标移动、普通焦点移出和中文输入法组合过程不会提前结束编辑。点击另一可编辑格会先校验提交当前值再无缝切换，校验失败则保留原编辑器；对勾/取消控件及 Enter、Escape、Tab 提供显式键盘流程。`editType: "fullRow"` 将可编辑单元格作为一个原子事务提交。操作列默认直接显示查看/编辑/删除图标，低频动作收入 `…` 菜单，也支持 `drawer`、`inline` 两种溢出形态。
 
 超宽列与合并格的编辑输入随当前可见分区定位，横滚与实际调宽保留输入实例、焦点和草稿。完全离开虚拟视区时复用普通编辑释放规则，整行草稿返回时恢复；见[编辑边界](./docs/recipes/editing.md)。
+
+单元格内的按钮、链接和输入控件保留原生键盘与剪贴板行为。多单元格编辑按事务合并脏状态通知。
 
 ```ts
 import { rowActionsColumn } from "@agile-team/mach-table-vue";
@@ -343,14 +369,18 @@ const columns = [
 
 远程 B 端列表从适配包的 `/workflows` 使用 `useMachTableQuery`：内置取消旧请求、防止过期响应覆盖、加载/空/错状态、服务端分页和跨页选择。`useMachTableEditing` 提供脏状态、部分成功、失败定位和乐观锁冲突闭环。
 
-删除后直接 `reload()`；当前页越界时最多补查一次最后有效页，最终结果一起更新页码、数据和总数。手动查询变更条件会取消旧请求，仍等待显式提交。动态表头在接受最新响应时同步更新，字典由项目独立刷新显示，见[远程查询](./docs/recipes/remote-query.md)与[动态报表](./docs/recipes/schema-driven.md)。
+远程工作流传 `showPageJump: true` 即可启用内置跳页，普通表格使用 `pagination: { showPageJump: true }`。主从页面可用 `selectOnRowClick: false` 保留点行联动，同时通过复选框独立维护批量勾选。 [分页](./docs/recipes/pagination-io.md) · [选择](./docs/recipes/selection.md)
+
+删除后直接 `reload()`，当前页越界时最多补查一次最后有效页。动态表格的 `onSuccess` 保留请求结果的类型，可以直接读取同一次响应的列和合计。字典通过项目的独立订阅刷新显示。 [远程查询](./docs/recipes/remote-query.md) · [动态报表](./docs/recipes/schema-driven.md)
+
+动态列按稳定列 ID 保留用户偏好，并清理已删除列的筛选。Schema 未声明排序、调宽和筛选时，沿用表格的列策略。远程全选匹配结果时，将 `selectionState` 传给后端，`selectedRows` 提供当前已接收页的行快照。
 
 ## 架构原则
 
 - 有资源所有权、缓存与销毁边界的能力使用 class service。
 - 排序、过滤、状态归一化和配置合并使用纯函数。
 - 业务扩展通过 `GridFeature` 与实例级组件组合，不继承内部 `GridCore`。
-- `GRID_OPTION_META` 是 Core 与两套框架适配器的配置事实源。
+- Core 与框架适配器共享选项的字段清单和运行时值类别。配置的归一化和更新副作用由对应职责处理。
 - Core 保持零运行时依赖；可选 UI、Worker、编辑器和 XLSX 均为独立子入口。
 
 详见[架构设计](./docs/advanced/architecture.md)与 [API 治理](./docs/advanced/api-governance.md)。
@@ -381,37 +411,10 @@ pnpm test:e2e
 
 ## 版本与授权
 
-当前源码版本为 `0.42.0`。Vue 和 React 组件默认显示序号，数值列默认居中。异步加载列时可恢复已保存的布局，动态变更列时保留用户偏好并清理已删除列的筛选。接入见[动态报表示例](./docs/recipes/schema-driven.md)，版本迁移见[升级指南](./docs/guide/upgrading.md)。
-
-选中行默认显示最左侧主题色标识，斑马纹与条件行色保留正确的选中反馈；勾选和半选使用白色前景。紧凑布局只需 `size: "compact"`，行/表头为 30/34px，显式 `rowHeight/headerHeight` 优先。全选匹配数据时传递 `selectionState` 给后端，`selectedRows` 只保留最后成功页的行快照；普通显式跨页选择保持原有语义。多单元格编辑按事务合并脏状态通知。
+版本迁移见[升级指南](./docs/guide/upgrading.md)。
 
 Copyright © 2026 ChenyCHENYU (Agile Team). All rights reserved.
 
 MachTable 采用 [MachTable Source-Available License 1.0](./LICENSE)，不是 MIT，也不是 OSI 定义的开源软件。查看源码不代表取得使用权；安装、运行、测试、修改、集成、部署、分发或商业使用均须事先取得作者书面授权。申请流程见[授权说明](./LICENSING.md)。
 
 提交信息使用 `type(scope): subject`。问题与建议请通过 [GitHub Issues](https://github.com/ChenyCHENYU/MachTable/issues) 提交。
-
-
-## 内容列宽与状态颜色（0.35）
-
-未声明 `width` 的列默认按表头和已加载数据的显示文本测宽：每列均匀抽样最多 100 行，默认 80–360px，`minWidth/maxWidth` 可覆盖。长内容在单元格内省略，表格保留内部横向滚动；不为测宽请求远程数据或执行自定义渲染器。格式化文本及状态标签文字都参与测量。图形/操作等特殊列请指定宽度。
-
-```ts
-const columns = [
-  { field: "customer", headerName: "客户", maxWidth: 280 },
-  { field: "status", headerName: "状态", status: true },
-  { field: "planStatus", headerName: "计划状态", status: {
-    S1B: { label: "待复核", color: "danger" },
-    S1C: { label: "已完成", color: "success" },
-    special: { label: "特殊处理", color: "#8b5cf6" }
-  } }
-];
-```
-
-`status` 复用主题标签，支持 `success/warning/danger/info/neutral` 及 CSS 颜色；未知代码保持中性，`0/false` 保留。formatter 的文字可参与默认语义匹配；显式 renderer 优先。状态配置只控制展示，导出继续遵循原有列值政策。
-
-默认 `columnLayout: "auto"`：自动业务列空间充足时按表头与内容基准比例铺满，列多时保留基准宽度并横向滚动；序号、多选和操作等结构列保持紧凑。显式 `normal` 保留按内容呈现，`fit` 保留整表比例分配。显式 `width` 和拖动后的宽度保持用户偏好；`autoWidth: false` 保留原默认 150px。显式选择 `columnLayout: "fit"` 时仍按首选宽度比例铺满，360px 限制的是内容首选宽度，实际铺满仍遵循显式 minWidth/maxWidth；配置 `flex` 则主动允许本列吸收余量。手动调宽只改变目标列，其他列保持当前宽度及自动模式；纯文本缩窄后保留开头并在尾部省略，完整内容可通过提示查看，行背景持续覆盖中心可用区；容器实际宽度、列结构或测量内容变化时再重新分配。列状态恢复及主动 `columns.fit()` 不受自动默认上限限制。更新数据或刷新单元格会重新测量，普通布局刷新复用结果。
-
-表头默认完整展示，不省略。初始布局、fit、列宽恢复、API、鼠标和 Alt+方向键统一以完整标题及排序/筛选/列工具控件为最小宽度；显式 width/minWidth/maxWidth 不能把标题压窄，空间不足时表格内部横向滚动。360px 上限仅作用于数据内容的首选宽度，不截断表头。复杂自定义表头请显式提供 minWidth。
-
-原生单元格按钮、链接、输入控件及 contenteditable 保留自身键盘和剪贴板行为；Enter/空格可直接激活详情等操作，Ctrl/Cmd 快捷键不会误触发表格编辑或修改表格数据。

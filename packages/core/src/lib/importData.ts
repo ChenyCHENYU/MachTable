@@ -18,7 +18,7 @@ export interface PreparedImportRow { data: Record<string, any>; node: RowNode; c
 export interface PreparedImport { rows: PreparedImportRow[]; issues: ImportIssue[] }
 export interface ImportValueContext {
   columns(): Column[];
-  visibleColumns(): Column[];
+  visibleColumns(): readonly Column[];
   read(node: RowNode, column: Column): any;
   editable(node: RowNode, column: Column): boolean;
   parse(node: RowNode, column: Column, value: unknown, oldValue: unknown): any;
@@ -27,15 +27,15 @@ type Context = ImportValueContext;
 interface Binding { column: Column; index: number }
 
 function bindings(core: Context, header: readonly unknown[], options: ImportMatrixOptions, strict: boolean): Binding[] {
-  const columns = core.columns().filter(column => column.colDef.field);
   const names = options.columns ?? header;
-  const ids = new Map(columns.map(column => [column.id, column]));
+  const ids = new Map<string, Column>();
   const fields = new Map<string, Column | null>(), labels = new Map<string, Column | null>();
-  for (const column of columns) {
-    const field = column.colDef.field!;
+  for (const column of core.columns()) {
+    const { field, headerName } = column.colDef;
+    if (!field) continue;
+    ids.set(column.id, column);
     fields.set(field, fields.has(field) ? null : column);
-    const label = column.colDef.headerName;
-    if (label) labels.set(label, labels.has(label) ? null : column);
+    if (headerName) labels.set(headerName, labels.has(headerName) ? null : column);
   }
   const matched: Binding[] = [], used = new Set<string>();
   names.forEach((name, index) => {

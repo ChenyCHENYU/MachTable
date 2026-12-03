@@ -135,6 +135,8 @@ const controller = useMachTableController<Order>({ query });
 
 对象形式的 React `query` 应由 `useMemo` 保持引用稳定，或提供 `queryKey` 明确控制自动查询依赖。
 
+需要初始快搜时，在 React 的查询配置中传 `initialQuickFilterText`。控制器上的 `initialSearch` 也会在首次自动查询前生效。`immediate: false` 保留手动启动。Vue 远程控制器在 `query.pageSize`、`query.pageSizeOptions` 未指定时，继承同表 `config.pagination` 中对应的配置。
+
 ## 工具栏能力与覆盖
 
 默认启用搜索、刷新、列工作台、密度和 CSV；撤销/重做与全屏默认关闭。通过 `features` 精确控制：

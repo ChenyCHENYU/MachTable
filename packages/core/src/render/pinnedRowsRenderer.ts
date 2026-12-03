@@ -1,4 +1,5 @@
 import type { GridCore } from "../core/gridCore";
+import type { Column } from "../services/column";
 import type { PaneType } from "../services/columnModel";
 import type { RowNode } from "../types/row";
 import { el } from "../lib/dom";
@@ -20,161 +21,199 @@ type PinnedRowsContext = Pick<
 >;
 
 interface SideState {
+  position: "top" | "bottom";
   root: HTMLElement;
   segments: Record<PaneType, HTMLElement>;
-  centerViewport: HTMLElement;
-  rowWrappers: Record<PaneType, HTMLElement[]>;
-  cells: Record<PaneType, HTMLElement[]>[];
   data: any[];
+  nodes: RowNode[];
+  pass: number;
 }
 
 /** @internal Renderer callbacks receive public cell parameters, never this service. */
 export class PinnedRowsRenderer {
-  private top: SideState | null = null;
-  private bottom: SideState | null = null;
+  private sides: SideState[] = [];
+  private centerFirst = 0;
+  private centerLast = 0;
 
   constructor(private core: PinnedRowsContext) {}
 
   init(): void {
-    this.top = this.createSide(this.core.skeleton.pinnedTopEl);
-    this.bottom = this.createSide(this.core.skeleton.pinnedBottomEl);
+    this.sides = [
+      this.createSide(this.core.skeleton.pinnedTopEl, "top"),
+      this.createSide(this.core.skeleton.pinnedBottomEl, "bottom")
+    ];
   }
 
-  private createSide(root: HTMLElement): SideState {
+  private createSide(root: HTMLElement, position: SideState["position"]): SideState {
+    const centerViewport = el("div", "mach-pinned-viewport");
     const state: SideState = {
-      root,
+      root, position,
       segments: { left: el("div"), center: el("div"), right: el("div") },
-      centerViewport: el("div", "mach-pinned-viewport"),
-      rowWrappers: { left: [], center: [], right: [] },
-      cells: [],
-      data: []
+      data: [], nodes: [], pass: 0
     };
     for (const pane of PANES) {
       state.segments[pane].className = `mach-pinned-seg mach-pinned-seg--${pane}`;
       if (pane !== "center") state.segments[pane].classList.add("mach-pane--hidden");
-      if (pane === "center") {
-        state.centerViewport.appendChild(state.segments[pane]);
-      }
+      else centerViewport.appendChild(state.segments[pane]);
     }
-    root.append(state.segments.left, state.centerViewport, state.segments.right);
+    root.append(state.segments.left, centerViewport, state.segments.right);
     return state;
   }
 
   setData(top: any[] | null, bottom: any[] | null): void {
-    if (this.core.isDisposed() || !this.top || !this.bottom) return;
-    this.top.data = top ?? [];
-    this.bottom.data = bottom ?? [];
-    this.refresh();
+    if (this.core.isDisposed()) return;
+    this.sides[0].data = top ?? [];
+    this.sides[1].data = bottom ?? [];
+    this.rebuild();
     this.core.relayout();
   }
 
   setRows(position: "top" | "bottom", rows: any[] | null): void {
-    const side = this[position];
+    const side = this.sides[position === "top" ? 0 : 1];
     if (this.core.isDisposed() || !side) return;
     side.data = rows ?? [];
-    this.rebuildSide(side, position);
-    this.applyLayout();
+    this.rebuildSide(side);
     this.core.relayout();
   }
 
   getRows(position: "top" | "bottom"): any[] {
-    return this[position]?.data.slice() ?? [];
+    return this.sides[position === "top" ? 0 : 1]?.data.slice() ?? [];
   }
 
   rebuild(): void {
-    if (!this.top || !this.bottom) return;
-    this.rebuildSide(this.top, "top");
-    this.rebuildSide(this.bottom, "bottom");
+    const passes = this.sides.map((side) => side.pass);
+    for (const [index, side] of this.sides.entries()) {
+      if (side.pass === passes[index]) this.rebuildSide(side);
+    }
   }
 
-  private rebuildSide(side: SideState, sideName: "top" | "bottom"): void {
-    this.clearCells(side);
-    for (const pane of PANES) {
-      for (const wrapper of side.rowWrappers[pane]) wrapper.remove();
-      side.rowWrappers[pane] = [];
-    }
+  private rebuildSide(side: SideState): void {
+    const pass = this.clearCells(side);
+    if (!this.isCurrent(side, pass)) return;
     side.root.style.display = side.data.length > 0 ? "" : "none";
-    if (side.data.length === 0) return;
-
-    const rowHeight = this.core.gridOptions.rowHeight;
-    const cm = this.core.columnModel;
-
-    side.data.forEach((data, i) => {
-      const node: RowNode<any> = {
-        id: `__pinned_${sideName}_${i}`,
-        data,
-        rowIndex: -1,
-        selected: false
-      };
-      const cellsByPane = {} as Record<PaneType, HTMLElement[]>;
-      const appearance = resolveRowAppearance(this.core, node, sideName);
+    const nodes = side.data.map((data, i): RowNode => ({ id: `__pinned_${side.position}_${i}`, data, rowIndex: -1, selected: false }));
+    const height = `${this.core.gridOptions.rowHeight}px`;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const appearance = resolveRowAppearance(this.core, node, side.position);
+      if (!this.isCurrent(side, pass)) return;
       for (const pane of PANES) {
         const wrapper = el("div", "mach-pinned-row");
         applyRowAppearance(wrapper, appearance);
-        wrapper.style.height = `${rowHeight}px`;
+        wrapper.style.height = height;
         wrapper.setAttribute("role", "row");
-        cellsByPane[pane] = [];
-        for (const col of cm.getPaneColumns(pane)) {
-          const cell = el("div", "mach-cell");
-          cell.dataset.colId = col.id;
-          cell.setAttribute("role", "gridcell");
-          if (col.hasCheckbox) cell.classList.add("mach-cell--selection");
-          if (!col.hasCheckbox && !col.isDetailToggle && !col.colDef.rowDrag && col.colDef.type !== "index") {
-            try {
-              renderDataCell(this.core, cell, node, col);
-            } catch (err) {
-              this.core.reportError(err, "pinnedRow.render", { colId: col.id, side: sideName, rowIndex: i });
-            }
-          }
-          wrapper.appendChild(cell);
-          cellsByPane[pane].push(cell);
-        }
         side.segments[pane].appendChild(wrapper);
-        side.rowWrappers[pane].push(wrapper);
+        if (pane !== "center" && !this.syncRow(side, pass, wrapper, node, pane, i)) return;
       }
-      side.cells.push(cellsByPane);
-    });
+    }
+    side.nodes = nodes;
+    this.syncCenter(side);
+  }
+
+  updateColumnWindow(first: number, lastExcl: number): void {
+    if (first === this.centerFirst && lastExcl === this.centerLast) return;
+    this.centerFirst = first;
+    this.centerLast = lastExcl;
+    for (const side of this.sides) this.syncCenter(side);
+  }
+
+  private syncCenter(side: SideState): void {
+    if (!side.nodes.length) return;
+    const pass = ++side.pass;
+    const rows = side.segments.center.children;
+    for (let i = 0; i < rows.length; i++) {
+      if (!this.syncRow(side, pass, rows[i] as HTMLElement, side.nodes[i], "center", i)) return;
+    }
+  }
+
+  private syncRow(side: SideState, pass: number, row: HTMLElement, node: RowNode, pane: PaneType, rowIndex: number): boolean {
+    const model = this.core.columnModel;
+    const columns = model.getPaneColumns(pane);
+    const offset = model.getPaneOffset(pane) + 1;
+    const last = pane === "center" ? Math.min(this.centerLast, columns.length) : columns.length;
+    let index = pane === "center" ? Math.min(this.centerFirst, last) : 0;
+    let next = row.firstElementChild as HTMLElement | null;
+    while (index < last || next) {
+      const position = offset + index;
+      const mounted = next ? cellIndex(next) : Infinity;
+      if (next && (index === last || mounted < position)) {
+        const cell = next;
+        next = next.nextElementSibling as HTMLElement | null;
+        cell.remove();
+        cleanupCellContent(this.core, cell);
+        if (!this.isCurrent(side, pass)) return false;
+        continue;
+      }
+      // Cells that remain in the window keep their DOM and renderer instance.
+      if (next && mounted === position) {
+        next = next.nextElementSibling as HTMLElement | null;
+      } else {
+        const column = columns[index];
+        const cell = this.createCell(node, column, position, side.position, rowIndex);
+        if (!this.isCurrent(side, pass)) {
+          cleanupCellContent(this.core, cell);
+          return false;
+        }
+        this.layoutCell(cell, column, model.paneWidths[pane].offsetAt(index));
+        row.insertBefore(cell, next);
+        if (!this.isCurrent(side, pass)) return false;
+      }
+      index++;
+    }
+    return true;
+  }
+
+  private isCurrent(side: SideState, pass: number): boolean {
+    return side.pass === pass && !this.core.isDisposed();
+  }
+
+  private createCell(node: RowNode, column: Column, position: number, side: SideState["position"], rowIndex: number): HTMLElement {
+    const cell = el("div", "mach-cell");
+    cell.dataset.colId = column.id;
+    cell.setAttribute("role", "gridcell");
+    cell.setAttribute("aria-colindex", String(position));
+    if (column.hasCheckbox) cell.classList.add("mach-cell--selection");
+    else if (!column.isDetailToggle && !column.colDef.rowDrag && column.colDef.type !== "index") {
+      try {
+        renderDataCell(this.core, cell, node, column);
+      } catch (err) {
+        this.core.reportError(err, "pinnedRow.render", { colId: column.id, side, rowIndex });
+      }
+    }
+    return cell;
+  }
+
+  private layoutCell(cell: HTMLElement, column: Column, left: number): void {
+    cell.style.width = `${column.currentWidth}px`;
+    cell.style.left = `${left}px`;
   }
 
   applyLayout(): void {
-    if (!this.top || !this.bottom) return;
     const cm = this.core.columnModel;
-    const widths: Record<PaneType, number> = { left: 0, center: 0, right: 0 };
-    const lefts: Record<PaneType, number[]> = { left: [], center: [], right: [] };
-    for (const pane of PANES) {
-      let x = 0;
-      for (const col of cm.getPaneColumns(pane)) {
-        lefts[pane].push(x);
-        x += col.currentWidth;
-      }
-      widths[pane] = x;
-    }
-
-    for (const side of [this.top, this.bottom]) {
+    for (const side of this.sides) {
       const hidden = side.data.length === 0;
-      side.segments.left.classList.toggle("mach-pane--hidden", hidden || widths.left <= 0);
-      side.segments.right.classList.toggle("mach-pane--hidden", hidden || widths.right <= 0);
-      side.segments.left.style.width = `${widths.left}px`;
-      side.segments.right.style.width = `${widths.right}px`;
-      side.segments.center.style.width = `${widths.center}px`;
-      side.cells.forEach((cellsByPane) => {
-        let globalColOffset = 0;
-        for (const pane of PANES) {
-          const cols = cm.getPaneColumns(pane);
-          cellsByPane[pane].forEach((cell, i) => {
-            cell.style.width = `${cols[i].currentWidth}px`;
-            cell.style.left = `${lefts[pane][i]}px`;
-            cell.setAttribute("aria-colindex", String(globalColOffset + i + 1));
-          });
-          globalColOffset += cols.length;
+      for (const pane of PANES) {
+        const width = cm.paneWidths[pane].totalWidth();
+        const segment = side.segments[pane];
+        if (pane !== "center") segment.classList.toggle("mach-pane--hidden", hidden || width <= 0);
+        segment.style.width = `${width}px`;
+        const cols = cm.getPaneColumns(pane);
+        const offsets = cm.paneWidths[pane];
+        const globalColOffset = cm.getPaneOffset(pane) + 1;
+        for (const row of segment.children) {
+          for (const cell of row.children) {
+            const index = cellIndex(cell) - globalColOffset;
+            const column = cols[index];
+            if (column) this.layoutCell(cell as HTMLElement, column, offsets.offsetAt(index));
+          }
         }
-      });
+      }
     }
   }
 
   onScrollLeft(scrollLeft: number): void {
-    if (this.top) this.top.segments.center.style.transform = `translateX(${-scrollLeft}px)`;
-    if (this.bottom) this.bottom.segments.center.style.transform = `translateX(${-scrollLeft}px)`;
+    const transform = `translateX(${-scrollLeft}px)`;
+    for (const side of this.sides) side.segments.center.style.transform = transform;
   }
 
   refresh(): void {
@@ -183,18 +222,27 @@ export class PinnedRowsRenderer {
   }
 
   destroy(): void {
-    if (this.top) this.clearCells(this.top);
-    if (this.bottom) this.clearCells(this.bottom);
-    this.top = null;
-    this.bottom = null;
+    for (const side of this.sides.splice(0)) this.clearCells(side);
   }
 
-  private clearCells(side: SideState): void {
-    for (const row of side.cells) {
-      for (const pane of PANES) {
-        for (const cell of row[pane]) cleanupCellContent(this.core, cell);
+  private clearCells(side: SideState): number {
+    const pass = ++side.pass;
+    side.nodes = [];
+    // Detach before cleanup so reentrant renders cannot reclaim old cells.
+    const panes = PANES.map(pane => Array.from(side.segments[pane].children, row => Array.from(row.children)));
+    for (const pane of PANES) {
+      if (side.pass !== pass) break;
+      side.segments[pane].replaceChildren();
+    }
+    for (let i = 0; i < panes[0].length; i++) {
+      for (const rows of panes) {
+        for (const cell of rows[i] ?? []) cleanupCellContent(this.core, cell as HTMLElement);
       }
     }
-    side.cells = [];
+    return pass;
   }
+}
+
+function cellIndex(cell: Element): number {
+  return Number(cell.getAttribute("aria-colindex"));
 }

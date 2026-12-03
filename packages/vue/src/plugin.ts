@@ -1,6 +1,7 @@
 import type { App } from "vue";
 import { MachTable } from "./MachTable";
-import { registerGlobalMachTable, type MachTablePluginOptions } from "./globalRegistration";
+import { registerGlobalMachTable } from "./defaults";
+import type { MachTablePluginOptions } from "./globalRegistration";
 
 export const MachTablePlugin = {
   install(app: App, options?: MachTablePluginOptions): void {

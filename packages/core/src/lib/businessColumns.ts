@@ -117,52 +117,44 @@ export function createBusinessColumnTypes<TData = any>(
   };
 
   return Object.freeze({
-    text: { align: "left", filter: "text" },
+    text: { filter: "text" },
     number: {
-      align: "right",
       filter: "number",
       cellEditor: "number",
       valueFormatter: formatNumber(numberFormat)
     },
     integer: {
-      align: "right",
       filter: "number",
       cellEditor: "number",
       valueFormatter: formatNumber(integerFormat)
     },
     money: {
-      align: "right",
       filter: "number",
       cellEditor: "number",
       valueFormatter: formatNumber(moneyFormat)
     },
     /** Fraction input: 0.125 is displayed as 12.5%. */
     percent: {
-      align: "right",
       filter: "number",
       cellEditor: "number",
       valueFormatter: formatNumber(fractionPercentFormat)
     },
     /** Whole-number input: 12.5 is displayed as 12.5%. */
     percentage: {
-      align: "right",
       filter: "number",
       cellEditor: "number",
       valueFormatter: formatNumber(fractionPercentFormat, 0.01)
     },
     date: {
-      align: "center",
       filter: "date",
       cellEditor: "date",
       valueFormatter: formatDate(dateFormat)
     },
     datetime: {
-      align: "center",
       filter: "date",
       valueFormatter: formatDate(dateTimeFormat)
     },
     boolean: {
-      align: "center",
       filter: "set",
       valueFormatter: ({ value }) => value === true
         ? (options.trueText ?? "是")

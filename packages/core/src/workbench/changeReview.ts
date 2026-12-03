@@ -3,13 +3,15 @@ import type { RowNode } from "../types/row";
 import type { ColDef, ColDefGroup } from "../types/colDef";
 import { leafColumns } from "./columns";
 import { resolveSaveConflict } from "../lib/batchSave";
+import { revealGridRowIndex } from "../lib/gridRowReveal";
 import { button, createWorkbench, element, errorText, focusControl, type WorkbenchHandle, type WorkbenchOptions } from "./shared";
 
 export interface ChangeReviewOptions<TData = any> extends WorkbenchOptions<TData> {
   save?: SaveChangesHandler<TData>;
 }
-type SaveOwners<TData> = Map<string, { node: RowNode<TData> | undefined; data: TData | null | undefined }>;
-interface ReviewIssue<TData> { kind: "失败" | "冲突"; detail: SaveChangeIssue | SaveChangeConflict<TData>; node: RowNode<TData>; data: TData | null }
+interface ReviewOwner<TData> { node: RowNode<TData>; data: TData | null }
+type SaveOwners<TData> = Map<string, ReviewOwner<TData> | undefined>;
+interface ReviewIssue<TData> extends ReviewOwner<TData> { kind: "失败" | "冲突"; detail: SaveChangeIssue }
 
 /** Save/rollback semantics belong to GridApi; this panel only owns presentation and retry selection. */
 export function mountChangeReview<TData>(host: HTMLElement, options: ChangeReviewOptions<TData>): WorkbenchHandle {
@@ -44,7 +46,7 @@ class ChangeReview<TData> implements WorkbenchHandle {
     const changes = this.options.api.editing.getChanges();
     this.labels = columnLabels(this.options.api.columns.getDefinitions() ?? []);
     const ids = new Set(changes.map((change) => change.rowId));
-    for (const [id, issue] of this.issues) if (!ids.has(id) || !this.owns(issue)) this.issues.delete(id);
+    for (const [id, issue] of this.issues) if (!ids.has(id) || !this.owns(id, issue)) this.issues.delete(id);
     for (const id of this.cellPages.keys()) if (!ids.has(id)) this.cellPages.delete(id);
     this.page = Math.min(this.page, Math.max(0, Math.ceil(changes.length / 20) - 1));
     this.panel.syncTheme();
@@ -53,9 +55,9 @@ class ChangeReview<TData> implements WorkbenchHandle {
     if (!changes.length) this.panel.body.append(element("p", "mach-workbench__empty", "当前没有未保存的修改。"));
     for (const row of changes.slice(this.page * 20, (this.page + 1) * 20)) this.panel.body.append(this.renderRow(row));
     this.renderFooter(changes.length);
-    if (this.busy) this.panel.status.textContent = "正在保存；新修改会保留，关闭不取消请求。";
-    else if (!this.options.save) this.panel.status.textContent = "尚未提供保存处理器，可查看、定位或撤销。";
-    else this.panel.status.textContent = `${changes.length} 行待保存 · ${this.issues.size} 行存在失败或冲突。`;
+    this.panel.status.textContent = this.busy ? "正在保存；新修改会保留，关闭不取消请求。"
+      : this.options.save ? `${changes.length} 行待保存 · ${this.issues.size} 行存在失败或冲突。`
+        : "尚未提供保存处理器，可查看、定位或撤销。";
   }
 
   destroy(): void {
@@ -75,56 +77,49 @@ class ChangeReview<TData> implements WorkbenchHandle {
     this.refreshQueued = true;
     queueMicrotask(() => {
       this.refreshQueued = false;
-      if (this.alive()) this.refresh();
+      this.refresh();
     });
   }
 
-  private owns(issue: ReviewIssue<TData>): boolean {
-    const node = this.options.api.rows.getById(issue.detail.rowId);
-    return node === issue.node && node?.data === issue.data;
+  private owns(rowId: string, owner: ReviewOwner<TData> | undefined): owner is ReviewOwner<TData> {
+    return owner != null && this.options.api.rows.getById(rowId) === owner.node && owner.node.data === owner.data;
   }
 
   private async save(rowIds?: readonly string[]): Promise<void> {
     if (!this.alive() || this.busy || !this.options.save) return;
     const selected = rowIds ? new Set(rowIds) : null;
-    const submitted = this.options.api.editing.getChanges().filter((change) => !selected || selected.has(change.rowId));
-    if (!submitted.length) return;
-    const owners: SaveOwners<TData> = new Map(submitted.map((change) => {
-      const node = this.options.api.rows.getById(change.rowId);
-      return [change.rowId, { node, data: node?.data }];
-    }));
+    const owners: SaveOwners<TData> = new Map();
+    for (const { rowId } of this.options.api.editing.getChanges()) {
+      if (selected && !selected.has(rowId)) continue;
+      const node = this.options.api.rows.getById(rowId);
+      owners.set(rowId, node && { node, data: node.data });
+    }
+    if (!owners.size) return;
     this.busy = true;
     this.refresh();
     try {
       const result = await this.options.api.editing.save(this.options.save, rowIds);
       if (!this.alive()) return;
-      this.applyResult(submitted, owners, result);
+      this.applyResult(owners, result);
     } catch (error) {
       if (!this.alive()) return;
-      for (const row of submitted) {
-        const node = this.currentOwner(row.rowId, owners);
-        if (node) this.issues.set(row.rowId, { kind: "失败", detail: { rowId: row.rowId, retryable: true, message: errorText(error) }, node, data: node.data });
-      }
+      this.applyResult(owners, undefined, error);
     } finally {
       if (this.alive()) { this.busy = false; this.refresh(); }
     }
   }
 
-  private currentOwner(rowId: string, owners: SaveOwners<TData>): RowNode<TData> | undefined {
-    const owner = owners.get(rowId);
-    return owner?.node === this.options.api.rows.getById(rowId) && owner?.node?.data === owner?.data ? owner?.node : undefined;
-  }
-
-  private applyResult(submitted: GridChange<TData>[], owners: SaveOwners<TData>, result: GridBatchSaveResult<TData>): void {
-    const conflicts = new Map(result.conflicts.map((issue) => [issue.rowId, issue]));
-    const failures = new Map(result.failures.map((issue) => [issue.rowId, issue]));
-    for (const row of submitted) {
-      const node = this.currentOwner(row.rowId, owners);
-      if (!node) continue;
-      this.issues.delete(row.rowId);
-      const conflict = conflicts.get(row.rowId);
-      const detail = conflict ?? failures.get(row.rowId);
-      if (detail) this.issues.set(row.rowId, { kind: conflict ? "冲突" : "失败", detail, node, data: node.data });
+  private applyResult(owners: SaveOwners<TData>, result?: GridBatchSaveResult<TData>, error?: unknown): void {
+    const problems = new Map<string, [ReviewIssue<TData>["kind"], SaveChangeIssue]>();
+    if (result) {
+      for (const issue of result.failures) problems.set(issue.rowId, ["失败", issue]);
+      for (const issue of result.conflicts) problems.set(issue.rowId, ["冲突", issue]);
+    }
+    for (const [id, owner] of owners) {
+      if (!this.owns(id, owner)) continue;
+      const problem = result ? problems.get(id) : ["失败", { rowId: id, retryable: true, message: errorText(error) }] as const;
+      if (result) this.issues.delete(id);
+      if (problem) this.issues.set(id, { ...owner, kind: problem[0], detail: problem[1] });
     }
   }
 
@@ -135,7 +130,7 @@ class ChangeReview<TData> implements WorkbenchHandle {
   }
 
   private retryIds(): string[] {
-    return [...this.issues].filter(([, issue]) => issue.detail.retryable !== false && this.owns(issue)).map(([id]) => id);
+    return [...this.issues].filter(([id, issue]) => issue.detail.retryable !== false && this.owns(id, issue)).map(([id]) => id);
   }
 
   private renderFooter(count: number): void {
@@ -208,12 +203,12 @@ class ChangeReview<TData> implements WorkbenchHandle {
     }
     if (issue.kind === "冲突") {
       const keep = button("保留本地并重试", () => {
-        if (!this.alive() || this.busy || !this.owns(issue)) return;
+        if (!this.alive() || this.busy || !this.owns(conflict.rowId, issue)) return;
         if (resolveSaveConflict(this.options.api, conflict, "keepLocal")) void this.save([conflict.rowId]);
       });
       keep.disabled = this.busy || !this.options.save || conflict.retryable === false;
       const accept = button("采用服务端记录", () => {
-        if (!this.alive() || this.busy || !this.owns(issue)) return;
+        if (!this.alive() || this.busy || !this.owns(conflict.rowId, issue)) return;
         this.acceptServer(conflict);
       });
       accept.disabled = this.busy || conflict.serverData == null;
@@ -244,25 +239,29 @@ class ChangeReview<TData> implements WorkbenchHandle {
   }
 
   private locate(rowId: string, colId: string): void {
-    const node = this.options.api.rows.getById(rowId);
-    if (!node || node.rowIndex < 0) { this.panel.status.textContent = "记录未在当前视图，请调整筛选或分页后定位。"; return; }
-    this.options.api.view.scrollToRow(node.rowIndex, "nearest");
-    const root = this.options.api.view.getRoot();
-    const cells = root?.querySelectorAll<HTMLElement>(`.mach-row[data-index="${node.rowIndex}"] .mach-cell`);
-    const cell = [...(cells ?? [])].find((element) => element.dataset.colId === colId);
+    const { api } = this.options;
+    const index = revealGridRowIndex(api, rowId, () => !this.destroyed, "nearest");
+    if (index < 0) {
+      if (!this.destroyed) this.panel.status.textContent = "记录未在当前视图，请调整筛选或分页。";
+      return;
+    }
+    const root = api.view.getRoot();
+    const cell = root && Array.from(root.querySelectorAll<HTMLElement>(`.mach-row[data-index="${index}"] .mach-cell`))
+      .find(element => element.dataset.colId === colId);
     cell?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     window.dispatchEvent(new MouseEvent("mouseup"));
-    if (!cell) this.panel.status.textContent = `已定位记录；字段 ${colId} 未显示，请调整列显示或横向滚动。`;
+    if (!cell) this.panel.status.textContent = `已定位记录，请显示字段 ${colId} 或横向滚动。`;
     root?.focus();
   }
 }
 
 function describeValue(value: unknown): string {
-  if (value === null) return "空值";
-  if (value === undefined) return "未设置";
-  if (typeof value === "string") return value || "空字符串";
+  if (value == null) return value === null ? "空值" : "未设置";
   if (typeof value === "function") return "[函数]";
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint" || typeof value === "symbol") return String(value);
+  if (typeof value !== "object") {
+    const primitive = value as string | number | boolean | bigint | symbol;
+    return primitive === "" ? "空字符串" : String(primitive);
+  }
   try { return JSON.stringify(value) ?? "未设置"; }
   catch { return "[无法序列化的值]"; }
 }

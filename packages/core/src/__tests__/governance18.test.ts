@@ -73,10 +73,10 @@ describe("0.18 runtime API governance", () => {
     const order: string[] = [];
     const base: GridFeature = { key: "base", version: "1.2.0", setup: () => { order.push("base"); } };
     const dependent: GridFeature = { key: "dependent", requires: ["base"], setup: () => { order.push("dependent"); } };
-    const conflict: GridFeature = { key: "conflict", conflicts: ["base"], setup: vi.fn() };
+    const conflict: GridFeature = { key: "conflict", conflicts: ["unknown", " base ", "dependent"], setup: vi.fn() };
     const resolved = resolveGridFeatures([dependent, conflict, base]);
     expect(resolved.features.map((feature) => feature.key)).toEqual(["base", "dependent"]);
-    expect(resolved.issues).toContainEqual(expect.objectContaining({ code: "FEATURE_CONFLICT" }));
+    expect(resolved.issues).toEqual([expect.objectContaining({ code: "FEATURE_CONFLICT", dependency: "base" })]);
     const cyclic = resolveGridFeatures([
       { key: "a", requires: ["b"], setup() {} },
       { key: "b", requires: ["a"], setup() {} }

@@ -8,6 +8,8 @@ MachTable 的框架无关 TypeScript Core，零运行时依赖。提供行列双
 
 `list` 提供序号、列筛选、列设置与列宽调整；`detail` 保留序号、默认只读和纯文字表头，关闭分页并按内容收起，表体超过 330px 后使用虚拟滚动。表内筛选无匹配时，默认空态提供清除筛选；业务自定义空态优先。
 
+宽表可直接组合 `pinnedTopRowData`、`pinnedBottomRowData` 和 `showSummary`。固定行与合计使用正文的列窗口，横滚时复用窗口内的固定行控件和已计算的合计。见[固定行与合计](https://github.com/ChenyCHENYU/MachTable/blob/v0.42.6/docs/recipes/pinned-rows.md)。
+
 跨行合并适合有界小跨度，当前应将 `rowBuffer` 配置为不小于最大合并行数。超过缓冲的大跨度尚未提供跨窗口锚点保留；边界与配置见[列定义](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/col-def.md)。
 
 ```bash
@@ -44,9 +46,19 @@ api.destroy();
 
 场景不根据行数猜测，主题和密度独立配置。`createMachTablePreset("detail", { maxBodyHeight: 240 })` 可只改统一差异；业务列仍可显式 `editable: true`，单表 `rowNumber: false` 可关闭序号。只读默认不是权限校验。Vue/React 默认选择 `list`，裸 Core 不会自动选择场景。
 
+用 `className` 为单表绑定项目样式，再覆写 `--mach-*` 主题变量。行高和表头高度通过 `rowHeight` / `headerHeight` 配置。详见[主题与密度](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/advanced/theming.md)。
+
+普通列省略 `width` 时会测量表头和有界的已加载数据。当前页优先取样，宽表保留自然列宽，空间足够时可按比例铺满。数值、文本和业务列类型默认居中，必要时按列设置 `align` 或 `headerAlign`。
+
+表头说明通过 `headerTooltips: { orderWeight: "客户订单确认的重量（吨）" }` 一次配置。按 `field` 查找，缺项时按 `colId` 查找，单列 `headerTooltip` 优先。异步取得文案后，通过 `api.updateOptions({ headerTooltips })` 更新。
+
+接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽与筛选策略沿用表格列默认值。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。
+
 `persistence.sections` 同时约束进入 store 的数据与恢复范围；异步 store 写入有序，晚到加载不会覆盖加载期间的用户操作。
 
 单元格编辑通过内置对勾/取消控件显式结束，普通鼠标和焦点变化不会误提交；Enter、Escape、Tab 仍提供完整键盘路径。筛选、列设置、上下文菜单和操作菜单会继承所属表格实例的主题变量，不受宿主页面全局样式影响。
+
+悬停表头图标可查看「筛选」或「列设置」。筛选生效后图标高亮，条件仍可在筛选面板查看。筛选、列设置和下拉选项随模态弹窗挂载，面板根据可用空间滚动。触发按钮滚出可见范围后，面板自动收起。
 
 超宽列和合并格的输入随可见分区定位，调宽与横滚保留焦点和草稿；完全离开虚拟视区时复用普通编辑释放规则，整行草稿返回时恢复。无需新增配置，边界见[编辑说明](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/editing.md)。
 
@@ -57,6 +69,8 @@ api.destroy();
 内置空态使用适配亮暗主题的淡蓝表格卡片与放大镜插画；`locale.emptyRows` 和 `locale.emptyRowsHint` 分别配置标题、说明，均按纯文本呈现。静态 SVG 不依赖远端资源或共享 id，多表并排不会互相影响。
 
 公共命令按 `rows`、`columns`、`selection`、`editing`、`filtering`、`sorting`、`pagination`、`hierarchy`、`view`、`state`、`io`、`diagnostics` 划分。完整签名见 [GridApi](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/grid-api.md)。
+
+使用 `pagination: { showPageJump: true }` 可直接跳到指定页。可配置 `selectOnRowClick: false`，让点行定位和复选框勾选互相独立。
 
 大型本地数据 Worker 使用独立入口：
 
@@ -156,27 +170,4 @@ const summary = summarizeRows(rows, {
 
 冻结区由正文视口统一管理滚动，原生焦点恢复和 `scrollIntoView` 不会单独改变其滚动位置。业务定位继续使用 `api.view.scrollToRow()`，无需页面补丁。
 
-
-## 内容列宽与状态颜色（0.35）
-
-未声明 `width` 的列默认按表头和已加载数据的显示文本测宽：每列均匀抽样最多 100 行，默认 80–360px，`minWidth/maxWidth` 可覆盖。长内容在单元格内省略，表格保留内部横向滚动；不为测宽请求远程数据或执行自定义渲染器。格式化文本及状态标签文字都参与测量。图形/操作等特殊列请指定宽度。
-
-```ts
-const columns = [
-  { field: "customer", headerName: "客户", maxWidth: 280 },
-  { field: "status", headerName: "状态", status: true },
-  { field: "planStatus", headerName: "计划状态", status: {
-    S1B: { label: "待复核", color: "danger" },
-    S1C: { label: "已完成", color: "success" },
-    special: { label: "特殊处理", color: "#8b5cf6" }
-  } }
-];
-```
-
-`status` 复用主题标签，支持 `success/warning/danger/info/neutral` 及 CSS 颜色；未知代码保持中性，`0/false` 保留。formatter 的文字可参与默认语义匹配；显式 renderer 优先。状态配置只控制展示，导出继续遵循原有列值政策。
-
-默认 `columnLayout: "auto"`：自动业务列空间充足时按表头与内容基准比例铺满，列多时保留基准宽度并横向滚动；序号、多选和操作等结构列保持紧凑。显式 `normal` 保留按内容呈现，`fit` 保留整表比例分配。显式 `width` 和拖动后的宽度保持用户偏好；`autoWidth: false` 保留原默认 150px。显式选择 `columnLayout: "fit"` 时仍按首选宽度比例铺满，360px 限制的是内容首选宽度，实际铺满仍遵循显式 minWidth/maxWidth；配置 `flex` 则主动允许本列吸收余量。手动调宽只改变目标列，其他列保持当前宽度及自动模式；纯文本缩窄后保留开头并在尾部省略，完整内容可通过提示查看，行背景持续覆盖中心可用区；容器实际宽度、列结构或测量内容变化时再重新分配。列状态恢复及主动 `columns.fit()` 不受自动默认上限限制。更新数据或刷新单元格会重新测量，普通布局刷新复用结果。
-
-表头默认完整展示，不省略。初始布局、fit、列宽恢复、API、鼠标和 Alt+方向键统一以完整标题及排序/筛选/列工具控件为最小宽度；显式 width/minWidth/maxWidth 不能把标题压窄，空间不足时表格内部横向滚动。360px 上限仅作用于数据内容的首选宽度，不截断表头。复杂自定义表头请显式提供 minWidth。
-
-原生单元格按钮、链接、输入控件及 contenteditable 保留自身键盘和剪贴板行为；Enter/空格可直接激活详情等操作，Ctrl/Cmd 快捷键不会误触发表格编辑或修改表格数据。
+内容测宽和完整表头规则见[列定义](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/col-def.md)。状态标签与操作列的配置见[操作列与状态列](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/action-columns.md)。

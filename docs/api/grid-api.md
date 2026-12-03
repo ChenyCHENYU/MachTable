@@ -14,11 +14,13 @@ await api.editing.save(orderApi.saveChanges);
 | --- | --- |
 | `batch(callback)` | 合并回调内的模型、布局和渲染更新；嵌套调用安全 |
 | `whenReady()` | 首次布局和 `gridReady` 后返回当前 API |
-| `getOption(key)` | 读取应用配置、预设和实例 props 合并后的当前值 |
+| `getOption(key)` | 读取当前生效的配置，包括已归一化的分页、水印和状态栏配置 |
 | `updateOptions(patch)` | 原子校验并更新配置；一次 patch 最多提交一次视觉刷新 |
 | `on(event, listener)` | 订阅事件并返回解除函数 |
 | `destroy()` | 释放观察器、监听器、计时器、编辑器和远程请求；可重复调用 |
 | `isDestroyed()` | 是否已销毁 |
+
+分页、水印和状态栏关闭时，`getOption()` 对应返回 `false`。启用时返回当前配置的快照。分页快照包含当前页、每页条数、模型总量和分页控件配置。修改表格请使用 `updateOptions()` 或对应领域方法。
 
 ```ts
 const off = api.on("selectionChanged", ({ selectedRows }) => {
@@ -35,16 +37,18 @@ off();
 | `transact({ add?, addIndex?, remove?, update? })` | 同步增量事务 |
 | `transactAsync(transaction, { signal? })` | 合并到异步事务队列，可取消。全量替换数据后，旧队列事务结算为 `AbortError` |
 | `flushTransactions()` | 立即提交待处理异步事务 |
-| `getCount()` | 当前展示行数 |
-| `getAt(index)` / `getById(id)` | 按展示索引或稳定 ID 取 RowNode |
-| `forEach(callback)` | 遍历当前 RowModel |
-| `forEachDisplayed(callback)` | 遍历过滤、排序后的展示行 |
+| `getCount()` | 当前展示行数，客户端分页时为当前页，随机块模式时为逻辑行数 |
+| `getAt(index)` / `getById(id)` | 按当前展示索引或稳定 ID 取 RowNode，随机块模式未加载的索引可能返回占位节点 |
+| `forEach(callback)` | 遍历当前已加载的业务节点，含客户端数据中被过滤掉的行 |
+| `forEachDisplayed(callback)` | 遍历当前展示管线中的业务节点，本地分页时跨页并跳过分组与详情行 |
 | `reorder(fromIndex, toIndex)` | 本地行重排，成功返回 `true` |
 | `isRemote()` | 是否使用远程数据源 |
 | `reload({ signal? })` | 重载远程数据 |
 | `ensureLoaded(start, end, { signal? })` | 确保随机块区间已加载 |
 | `purgeCache()` | 清空远程块缓存 |
 | `getCacheSnapshot()` | 返回有界缓存、命中、淘汰和请求队列诊断 |
+
+当前页的展示索引用 `getCount()` 配合 `getAt(index)` 读取。本地跨页的筛选、排序结果用 `forEachDisplayed()`。服务端分页、顺序加载和随机块模式的遍历范围均限于表格已加载的数据。服务端全量汇总或导出应基于后端查询。
 
 ## `api.columns`
 

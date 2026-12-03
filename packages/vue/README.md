@@ -55,7 +55,15 @@ const columns = defineVueColumns<Row>([
 
 默认 `list` 显示序号和内置分页，可通过 `:row-number="false"`、`:pagination="false"` 分别关闭。需要定制序号时直接声明 `indexColumn()`。
 
-后端同时返回列定义和数据时，绑定 `column-defs` 与 `row-data`，一次替换查询结果。只刷新数据时复用列定义，搜索、表单和弹窗可用项目已有的组件，查询、选中和保存由页面控制器统一组织。动态字段与分组表头见[报表接口示例](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。
+本地表格需要实时更新批量操作或合计时，使用 `useMachTable<Row>({ selection: true })`，通过 `table.selectedRows.value` 读取当前勾选的行。只需在按钮点击时读取可用 `table.api.value?.selection.getRows()`。服务端跨页选择使用 `/workflows` 的 `useMachTableQuery()`。见[行选择](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/selection.md)。
+
+列省略 `width` 时按表头和有界的数据样本测宽，优先覆盖当前页。宽表可横向滚动，表头和单元格默认居中，单列可用 `align` 或 `headerAlign` 覆盖。
+
+固定高度的分栏只需给表格父容器提供可用高度，横向滚动条和分页都保留在表格内。随行数展开时使用 `dom-layout="autoHeight"`。
+
+宽表配置 `pinned-top-row-data`、`pinned-bottom-row-data` 或 `show-summary` 后，会自动跟随正文列窗口。见[固定行与合计](https://github.com/ChenyCHENYU/MachTable/blob/v0.42.6/docs/recipes/pinned-rows.md)。
+
+后端同时返回列和行时，可以一次替换查询结果。接口返回字段 Schema 时使用 `buildColDefsFromSchema()`，省略的排序、调宽和筛选策略沿用表格列默认值。只刷新数据时复用列定义。见[动态报表](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/schema-driven.md)。
 
 业务列优先用 `defineVueColumns()` 的 `render(row, index, params)` 返回 VNode；它保留 Vue 应用上下文、支持原位刷新，并遵循全局、表格和单列对齐配置。复杂页面编排仍可使用 `#cell-*` 具名插槽，具名插槽会显式覆盖同列 `render`。常规场景只需列、数据与场景选择。业务确有较多实例参数时，可用一次 `v-bind="tableConfig"` 注入；`rowData`、`columnDefs` 和实例 `ref` 保持显式，便于看清数据来源。
 
@@ -103,6 +111,14 @@ export default defineMachTableConfig({
 
 有配置时再传给 `app.use(MachTablePlugin, machTableConfig)`。已有同名自定义 preset 完整优先；要继承内置场景后改差异，使用上面的 composer。布局或路由可用 `provideMachTableConfig()` 叠加公共约定，单表 props 始终最高优先级。
 
+用 `grid-class-name` 为单表绑定项目样式，再覆写 `--mach-*` 主题变量。行高和表头高度通过 `rowHeight` / `headerHeight` 配置。详见[主题与密度](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/advanced/theming.md)。
+
+```vue
+<MachTable :header-tooltips="{ orderWeight: '客户订单确认的重量（吨）' }" />
+```
+
+说明按 `field` 匹配，缺项时按 `colId` 匹配。可绑定来自应用字典的响应式文本映射，单列 `headerTooltip` 优先。
+
 ## 同页主表与多张明细
 
 ```vue
@@ -113,7 +129,9 @@ export default defineMachTableConfig({
 
 场景按用途选择，不随行数变化。业务列可显式 `editable: true`，单表可覆盖 `maxBodyHeight` 等差异；只读默认不替代权限校验。全局 `defaultPreset: false` 或单表 `:preset="false"` 可退出，`detail → list/false` 会回退场景字段。切换列配置仍按原有生命周期重建编辑器，先保存或放弃未提交草稿。详见[场景与配置](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/guide/configuration.md)。
 
-远程页删除后只需调用 `reload()`：当前页越界时最多补查一次最后有效页，不先发布中间空页。手动查询模式的条件变化会取消旧请求，仍等待显式提交。详见[远程查询](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/remote-query.md)。
+远程页删除后调用 `reload()` 即可按需补查最后有效页。响应行数与总数矛盾时显示可重试的错误。远程控制器的每页条数优先使用 `query` 配置，未指定时继承同表的 `config.pagination`。[远程查询](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/remote-query.md)
+
+需要跳到指定页时，在 `useMachTableQuery` 中启用 `showPageJump: true`。`onSuccess` 保留接口返回的列定义和汇总等扩展字段类型。主从表可用 `:select-on-row-click="false"` 将点行联动和勾选批量独立配置。
 
 ## 按需子入口
 
@@ -218,27 +236,4 @@ const summary = summarizeRows(rows, {
 
 `sum` / `avg` / `min` / `max` 只聚合有限数，空数值集合返回 null，sum/avg 溢出返回 null；`count` 计全部记录，空集合为 0。自定义聚合保留原始输入。分组 ID 区分数字/文本/空值，旧展开路径仅在唯一时迁移，歧义报告错误。超大远程滚动使用有界物理坐标，API、滚轮和交互共用逻辑偏移；应用默认配置的 `dataProcessor` 使用每表工厂。完整边界与升级说明见[升级指南](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/guide/upgrading.md)。
 
-
-## 内容列宽与状态颜色（0.35）
-
-未声明 `width` 的列默认按表头和已加载数据的显示文本测宽：每列均匀抽样最多 100 行，默认 80–360px，`minWidth/maxWidth` 可覆盖。长内容在单元格内省略，表格保留内部横向滚动；不为测宽请求远程数据或执行自定义渲染器。格式化文本及状态标签文字都参与测量。图形/操作等特殊列请指定宽度。
-
-```ts
-const columns = [
-  { field: "customer", headerName: "客户", maxWidth: 280 },
-  { field: "status", headerName: "状态", status: true },
-  { field: "planStatus", headerName: "计划状态", status: {
-    S1B: { label: "待复核", color: "danger" },
-    S1C: { label: "已完成", color: "success" },
-    special: { label: "特殊处理", color: "#8b5cf6" }
-  } }
-];
-```
-
-`status` 复用主题标签，支持 `success/warning/danger/info/neutral` 及 CSS 颜色；未知代码保持中性，`0/false` 保留。formatter 的文字可参与默认语义匹配；显式 renderer 优先。状态配置只控制展示，导出继续遵循原有列值政策。
-
-默认 `columnLayout: "auto"`：自动业务列空间充足时按表头与内容基准比例铺满，列多时保留基准宽度并横向滚动；序号、多选和操作等结构列保持紧凑。显式 `normal` 保留按内容呈现，`fit` 保留整表比例分配。显式 `width` 和拖动后的宽度保持用户偏好；`autoWidth: false` 保留原默认 150px。显式选择 `columnLayout: "fit"` 时仍按首选宽度比例铺满，360px 限制的是内容首选宽度，实际铺满仍遵循显式 minWidth/maxWidth；配置 `flex` 则主动允许本列吸收余量。手动调宽只改变目标列，其他列保持当前宽度及自动模式；纯文本缩窄后保留开头并在尾部省略，完整内容可通过提示查看，行背景持续覆盖中心可用区；容器实际宽度、列结构或测量内容变化时再重新分配。列状态恢复及主动 `columns.fit()` 不受自动默认上限限制。更新数据或刷新单元格会重新测量，普通布局刷新复用结果。
-
-表头默认完整展示，不省略。初始布局、fit、列宽恢复、API、鼠标和 Alt+方向键统一以完整标题及排序/筛选/列工具控件为最小宽度；显式 width/minWidth/maxWidth 不能把标题压窄，空间不足时表格内部横向滚动。360px 上限仅作用于数据内容的首选宽度，不截断表头。复杂自定义表头请显式提供 minWidth。
-
-原生单元格按钮、链接、输入控件及 contenteditable 保留自身键盘和剪贴板行为；Enter/空格可直接激活详情等操作，Ctrl/Cmd 快捷键不会误触发表格编辑或修改表格数据。
+内容测宽和完整表头规则见[列定义](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/col-def.md)。状态标签与操作列的配置见[操作列与状态列](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/action-columns.md)。

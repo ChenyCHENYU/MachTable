@@ -2,6 +2,7 @@ import type { GridCore } from "../core/gridCore";
 import { el } from "../lib/dom";
 import { formatText, type MachTableLocaleKey } from "../lib/locale";
 import type { StatusBarPanel } from "../types/options";
+import { isDataRow } from "../types/row";
 
 type StatusBarContext = Pick<
   GridCore<any>,
@@ -32,12 +33,10 @@ export class StatusBarService {
     this.core.skeleton.root.appendChild(this.barEl);
     this.rebuild();
 
-    this.offs.push(
-      this.core.eventBus.on("modelUpdated", () => this.refresh()),
-      this.core.eventBus.on("selectionChanged", () => this.refresh()),
-      this.core.eventBus.on("rangeSelectionChanged", () => this.refresh()),
-      this.core.eventBus.on("cellValueChanged", () => this.refresh())
-    );
+    const refresh = () => this.refresh();
+    for (const event of ["modelUpdated", "selectionChanged", "rangeSelectionChanged", "cellValueChanged"] as const) {
+      this.offs.push(this.core.eventBus.on(event, refresh));
+    }
   }
 
   rebuild(): void {
@@ -82,7 +81,7 @@ export class StatusBarService {
     let count = 0;
     for (let rowIndex = range.r1; rowIndex <= range.r2; rowIndex++) {
       const node = this.core.rowModel.getDisplayedRow(rowIndex);
-      if (!node || node.isDetail || node.isGroup) continue;
+      if (!isDataRow(node)) continue;
       for (let columnIndex = range.c1; columnIndex <= range.c2; columnIndex++) {
         const column = flat[columnIndex];
         if (!column) continue;

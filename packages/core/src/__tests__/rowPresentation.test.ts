@@ -128,6 +128,30 @@ describe("row drag interaction", () => {
     expect(onRowDragEnd).toHaveBeenCalledWith(expect.objectContaining({ targetIndex: 2, applied: false }));
   });
 
+  it.each([true, false])("uses visible-index no-op detection only for managed ordering (%s)", (managed) => {
+    const onRowDragEnd = vi.fn();
+    setup({
+      applyRowDrag: managed, onRowDragEnd,
+      rowData: [{ id: "a", status: "queued" }, { id: "c", status: "plain" }]
+    });
+    const handle = host.querySelector('.mach-row[data-id="a"] .mach-row-drag-handle')!;
+    handle.dispatchEvent(pointer("pointerdown", 18));
+    window.dispatchEvent(pointer("pointermove", 45));
+    window.dispatchEvent(pointer("pointerup", 45));
+    expect(api.rows.getAt(0)?.id).toBe("a");
+    if (managed) expect(onRowDragEnd).not.toHaveBeenCalled();
+    else expect(onRowDragEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      applied: false, targetIndex: 0,
+      intent: expect.objectContaining({ rowIds: ["a"], targetId: "c", position: "before" })
+    }));
+
+    onRowDragEnd.mockClear();
+    handle.dispatchEvent(pointer("pointerdown", 18));
+    window.dispatchEvent(pointer("pointermove", 30));
+    window.dispatchEvent(pointer("pointerup", 30));
+    expect(onRowDragEnd).not.toHaveBeenCalled();
+  });
+
   it.each(["escape", "blur", "pointercancel", "outside", "destroy"])("cancels and cleans feedback on %s", (reason) => {
     const onRowDragEnd = vi.fn();
     setup({ onRowDragEnd });

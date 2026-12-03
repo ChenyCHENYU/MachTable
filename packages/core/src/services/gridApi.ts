@@ -13,11 +13,12 @@ import type {
 } from "../types/api";
 import type { GridApi } from "../types/api";
 import type { GridOptions } from "../types/options";
+import { isDataRow, type RowNode } from "../types/row";
 import type { ApplyGridStateOptions, GridState, GridStateInput, GridStateSection } from "../types/state";
 import type { AdvancedFilterModel } from "../types/advancedFilter";
-import { isValueColumn, type Column } from "./column";
+import { columnLabel, isValueColumn, type Column } from "./column";
 import type { ColDefOrGroup, ColumnState, FilterModel, SortModel } from "../types/colDef";
-import { DEFAULT_COL_DEF, GRID_SIZE_PRESETS, VALUE_DEFAULTS, resolveWatermark, rowIdFromKey, updateDatasourceTuning } from "../core/resolveOptions";
+import { bindRowId, DEFAULT_COL_DEF, GRID_SIZE_PRESETS, VALUE_DEFAULTS, resolvePagination, resolveStatusBar, resolveWatermark, updateDatasourceTuning } from "../core/resolveOptions";
 import { buildCsv, sanitizeFormulaCell } from "../lib/csv";
 import { prepareMatrixImport } from "../lib/importData";
 import { serializeColumnValue } from "../lib/columnValues";
@@ -26,7 +27,7 @@ import { escapeHtml } from "../lib/download";
 import { formatCellValue } from "../render/cellContent";
 import { EVENT_OPTION_KEYS, sanitizeGridOptionPatch } from "../core/gridOptionRuntime";
 import { normalizeGridState } from "../lib/gridState";
-import { copyOptions, hasOwnOption, normalizeFinite, normalizePersistence } from "../lib/optionValues";
+import { optionArray, copyOptions, hasOwnOption, normalizeFinite, normalizePersistence } from "../lib/optionValues";
 import { fitColumnWidths } from "../lib/layout";
 import { abortable, createAbortError } from "../lib/abortable";
 import { validateTreeData } from "./rowModel";
@@ -55,6 +56,7 @@ interface OptionUpdateEffects extends Pick<GridUpdateRequest, "header" | "pool" 
   needsRowRebuild?: boolean;
   needsStateLoad?: boolean;
   needsFeatureReload?: boolean;
+  pagination?: boolean;
   stateToApply?: GridStateInput;
 }
 
@@ -95,12 +97,21 @@ function copyChangedOption<T extends object, K extends keyof T>(
   return true;
 }
 
+const GRID_HEIGHTS = ["rowHeight", "headerHeight"] as const;
+
 /** @internal Only the domain facade, never this implementation instance, crosses the package boundary. */
 export class GridApiImpl<TData = any> {
   private asyncTransactions: AsyncTransactionEntry<TData>[] = [];
   private asyncTransactionTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private core: GridCore<TData>) {}
+  private readonly heightOverrides: Partial<Record<(typeof GRID_HEIGHTS)[number], number>>;
+
+  constructor(private core: GridCore<TData>, options: GridOptions<TData>) {
+    this.heightOverrides = {
+      rowHeight: normalizeFinite(options.rowHeight, 1),
+      headerHeight: normalizeFinite(options.headerHeight, 1)
+    };
+  }
 
   batch<TResult>(callback: (api: GridApi<TData>) => TResult): TResult {
     return this.core.batchUpdates(() => callback(this.core.api));
@@ -238,20 +249,19 @@ export class GridApiImpl<TData = any> {
 
   sizeColumnsToFit(width?: number): void {
     if (this.core.isDisposed()) return;
-    const visible = this.core.columnModel.getOrderedVisible();
+    const model = this.core.columnModel;
+    const visible = model.getOrderedVisible();
     const cols = visible.filter(col => col.pinned === null && !col.colDef.suppressSizeToFit);
     if (cols.length === 0) return;
     const target = width ?? this.core.skeleton.measureViewportWidth();
     if (!Number.isFinite(target) || target <= 0) return;
     const fixedWidth = visible.reduce((sum, col) =>
       sum + (col.pinned !== null || col.colDef.suppressSizeToFit ? col.currentWidth : 0), 0);
-    const fitted = fitColumnWidths(cols.map(col => ({
-      width: col.currentWidth, minWidth: col.colDef.minWidth, maxWidth: col.colDef.maxWidth
-    })), Math.max(0, target - fixedWidth));
+    const fitted = fitColumnWidths(cols.map(col => model.widthInputOf(col, col.currentWidth)), Math.max(0, target - fixedWidth));
     const responsive = this.core.gridOptions.columnLayout !== "normal" && width === undefined;
     const changed = cols.filter((col, index) => responsive
-      ? this.core.columnModel.setContentWidth(col, fitted[index])
-      : this.core.columnModel.setColumnWidth(col, fitted[index]));
+      ? model.setContentWidth(col, fitted[index])
+      : model.setColumnWidth(col, fitted[index]));
     this.commitColumnWidths(changed);
   }
 
@@ -263,27 +273,25 @@ export class GridApiImpl<TData = any> {
     if (this.autoSizeColumnInternal(column)) this.commitColumnWidths([column]);
   }
 
-  private autoSizeColumnInternal(column: Column<TData>): boolean {
+  private autoSizeColumnInternal(column: Column<TData>, rows?: readonly RowNode[]): boolean {
     // Display/utility columns keep their configured width in responsive mode.
+    const model = this.core.columnModel;
     if (this.core.gridOptions.columnLayout !== "normal" && column.colDef.suppressSizeToFit) return false;
     if (column.hasCheckbox || column.isDetailToggle) {
-      return this.core.columnModel.setColumnWidth(column, column.isDetailToggle ? 38 : 46);
+      return model.setColumnWidth(column, column.isDetailToggle ? 38 : 46);
     }
-
-    return this.setAutoSizeWidth(column, this.core.columnSizing.measureColumnWidth(column));
-  }
-
-  private setAutoSizeWidth(column: Column<TData>, width: number): boolean {
-    return this.core.gridOptions.columnLayout !== "normal"
-      ? this.core.columnModel.setContentWidth(column, width)
-      : this.core.columnModel.setColumnWidth(column, width);
+    const width = this.core.columnSizing.measureColumnWidth(column, rows);
+    return this.core.gridOptions.columnLayout === "normal"
+      ? model.setColumnWidth(column, width)
+      : model.setContentWidth(column, width);
   }
 
   autoSizeAllColumns(): void {
     if (this.core.isDisposed()) return;
     const changed: Column<TData>[] = [];
+    const rows = this.core.columnSizing.sampleRows();
     for (const col of this.core.columnModel.getOrderedVisible()) {
-      if (this.autoSizeColumnInternal(col)) changed.push(col);
+      if (this.autoSizeColumnInternal(col, rows)) changed.push(col);
     }
     if (changed.length > 0) this.commitColumnWidths(changed);
   }
@@ -343,11 +351,11 @@ export class GridApiImpl<TData = any> {
 
   getVisibleSelection(): TData[] {
     const selection = this.core.selectionService;
-    return this.core.rowModel
-      .getDisplayedRows()
-      .filter((n) => !n.isDetail && !n.isGroup && selection.isSelected(n.id))
-      .map((n) => n.data!)
-      .filter(Boolean);
+    const rows: TData[] = [];
+    for (const node of this.core.rowModel.getDisplayedRows()) {
+      if (isDataRow(node) && selection.isSelected(node.id) && node.data) rows.push(node.data);
+    }
+    return rows;
   }
 
   async saveEditingChanges(
@@ -383,7 +391,7 @@ export class GridApiImpl<TData = any> {
       .filter((column) => !column.isDetailToggle)
       .map((column) => ({
         colId: column.id,
-        label: column.colDef.headerName ?? column.colDef.field ?? column.id,
+        label: columnLabel(column),
         visible: !column.hide,
         pinned: column.pinned,
         width: column.currentWidth || column.manualWidth || column.colDef.width || 0,
@@ -452,10 +460,10 @@ export class GridApiImpl<TData = any> {
       const cols = this.core.columnModel
         .getOrderedVisible()
         .filter(column => isValueColumn(column) && !column.colDef.rowDrag);
-      const nodes = this.core.rowModel.getPipelineRows().filter((n) => !n.isDetail && !n.isGroup);
+      const nodes = this.core.rowModel.getPipelineRows().filter(isDataRow);
       const includeHeader = options.includeHeader !== false;
       const headerCells = includeHeader
-        ? `<tr>${cols.map((c) => `<th>${escapeHtml(c.colDef.headerName ?? c.colDef.field ?? c.id)}</th>`).join("")}</tr>`
+        ? `<tr>${cols.map(column => `<th>${escapeHtml(columnLabel(column))}</th>`).join("")}</tr>`
         : "";
       const bodyRows = nodes
         .map(
@@ -506,7 +514,23 @@ export class GridApiImpl<TData = any> {
   }
 
   getOption<K extends keyof GridOptions<TData>>(key: K): GridOptions<TData>[K] {
-    return (this.core.gridOptions as unknown as GridOptions<TData>)[key];
+    const options = this.core.gridOptions;
+    const aggregate = key === "pagination" ? this.readPagination()
+      : key === "statusBar" ? options.statusBarEnabled && { panels: [...options.statusBarPanels] }
+      : key === "watermark" ? (options.watermarkConfig ? { ...options.watermarkConfig } : false)
+      : (options as unknown as GridOptions<TData>)[key];
+    return aggregate as GridOptions<TData>[K];
+  }
+
+  private readPagination(): GridOptions["pagination"] {
+    if (!this.core.rowModel.paginationActive) return false;
+    const options = this.core.gridOptions;
+    return {
+      mode: options.paginationMode, page: options.paginationPage, total: this.core.rowModel.getTotalRowCount(),
+      pageSize: options.paginationPageSize, pageSizeOptions: [...options.paginationPageSizeOptions],
+      showTotal: options.paginationShowTotal, showPageSizeSelector: options.paginationShowSizeSelector,
+      showPageJump: options.paginationShowPageJump
+    };
   }
 
   updateOptions(options: Partial<GridOptions<TData>>): void {
@@ -519,36 +543,39 @@ export class GridApiImpl<TData = any> {
     if ((options.treeData ?? resolved.treeData) &&
       (options.rowData !== undefined || options.treeData != null || options.childrenKey != null)) {
       const rows = hasOwnOption(options, "rowData") ? options.rowData : resolved.rowData;
-      validateTreeData(Array.isArray(rows) ? rows : [], options.childrenKey ?? resolved.childrenKey);
+      validateTreeData(optionArray(rows), options.childrenKey ?? resolved.childrenKey);
     }
     this.core.batchUpdates(() => {
       const effects: OptionUpdateEffects = {};
       const previousColumnMenu = this.core.gridOptions.columnMenu;
+      const previousPagination = hasOwnOption(options, "pagination") || hasOwnOption(options, "datasource")
+        ? this.paginationState() : null;
 
       this.updateSourceOptions(options, effects);
       this.updateDimensionOptions(options, effects);
       this.updateEditingOptions(options, effects);
       this.updateInteractionOptions(options, effects);
-      this.updatePaginationOptions(options);
       this.updatePresentationOptions(options, effects);
       this.updateAccessibilityOptions(options, effects);
       this.updateRowModelOptions(options, effects);
       this.updateExtensionOptions(options, effects);
       this.updateDatasourceOptions(options, effects);
+      this.updatePaginationOptions(options, effects);
       this.applyOptionUpdateEffects(options, effects, previousColumnMenu);
+      if (previousPagination && !effects.stateToApply) this.publishPaginationUpdate(previousPagination);
     });
   }
 
   private updateSourceOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
     if (hasOwnOption(options, "columnDefs") && options.columnDefs !== resolved.columnDefs) {
-      resolved.columnDefs = Array.isArray(options.columnDefs) ? options.columnDefs : [];
+      resolved.columnDefs = optionArray(options.columnDefs);
       effects.needsColumnRebuild = true;
       effects.columnDefsChanged = true;
     }
     if (copyOptions(options, resolved, ["rowNumber"])) effects.needsColumnRebuild = true;
     if (hasOwnOption(options, "rowData") && options.rowData !== resolved.rowData) {
-      resolved.rowData = Array.isArray(options.rowData) ? options.rowData : [];
+      resolved.rowData = optionArray(options.rowData);
       effects.needsRowRebuild = true;
     }
     if (hasOwnOption(options, "initialState") && options.initialState) {
@@ -559,20 +586,18 @@ export class GridApiImpl<TData = any> {
   }
 
   private updateEventHandlers(options: Partial<GridOptions<TData>>): void {
-    for (const eventKey of EVENT_OPTION_KEYS) {
-      const key = eventKey as keyof GridOptions<TData>;
-      if (hasOwnOption(options, key)) Reflect.set(this.core.gridOptions, key, options[key]);
+    for (const key of Object.keys(options) as (keyof GridOptions<TData>)[]) {
+      if (EVENT_OPTION_KEYS.has(key)) Reflect.set(this.core.gridOptions, key, options[key]);
     }
   }
 
   private updateDimensionOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
-    for (const key of ["rowHeight", "headerHeight", "rowBuffer"] as const) {
-      const next = changedFinite(options[key], resolved[key], key === "rowBuffer" ? 0 : 1, key === "rowBuffer");
-      if (next === undefined) continue;
-      resolved[key] = next;
+    this.updateHeights(options, effects);
+    const rowBuffer = changedFinite(options.rowBuffer, resolved.rowBuffer, 0, true);
+    if (rowBuffer !== undefined) {
+      resolved.rowBuffer = rowBuffer;
       effects.layout = true;
-      if (key === "headerHeight") effects.header = true;
     }
     if (options.columnLayout != null && options.columnLayout !== resolved.columnLayout) {
       resolved.columnLayout = options.columnLayout === "fit" || options.columnLayout === "normal" ? options.columnLayout : "auto";
@@ -594,6 +619,7 @@ export class GridApiImpl<TData = any> {
       resolved.detailRowHeight = detailHeight;
       this.core.bodyRenderer.applyContainerSizes();
       this.core.bodyRenderer.updateRange(true);
+      this.core.bodyRenderer.syncColumnWindow();
     }
   }
 
@@ -663,6 +689,10 @@ export class GridApiImpl<TData = any> {
       if (!options.enableRangeSelection) this.clearRangeSelection();
     }
     copyOptions(options, resolved, ["tooltipComponent"], true);
+    if (hasOwnOption(options, "headerTooltips") && options.headerTooltips !== resolved.headerTooltips) {
+      resolved.headerTooltips = options.headerTooltips;
+      this.core.tooltipService.refreshHeaders();
+    }
     const tooltipDelay = normalizeFinite(options.tooltipShowDelay, 0);
     if (tooltipDelay !== undefined) resolved.tooltipShowDelay = tooltipDelay;
     copyOptions(options, resolved, ["flashCells"]);
@@ -673,40 +703,36 @@ export class GridApiImpl<TData = any> {
     }
   }
 
-  private updatePaginationOptions(options: Partial<GridOptions<TData>>): void {
+  private updatePaginationOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     if (!hasOwnOption(options, "pagination")) return;
     const resolved = this.core.gridOptions;
-    const config = options.pagination;
-    const enabled = config !== false && resolved.datasource == null;
-    if (enabled !== resolved.paginationEnabled) this.core.rowModel.setPaginationEnabled(enabled);
-    if (typeof config === "object" && config) this.updatePaginationConfig(config);
-    if (resolved.paginationEnabled) this.core.rowModel.onPaginationOptionsChanged();
-    this.core.paginationBar.rebuild();
+    const next = resolvePagination(options.pagination, options.pagination === undefined ? undefined : resolved);
+    effects.pagination = next.paginationEnabled !== resolved.paginationEnabled || next.paginationMode !== resolved.paginationMode ||
+      next.paginationPage !== resolved.paginationPage || next.paginationPageSize !== resolved.paginationPageSize ||
+      next.paginationTotal !== resolved.paginationTotal;
+    Object.assign(resolved, next);
   }
 
-  private updatePaginationConfig(config: Exclude<GridOptions<TData>["pagination"], boolean | undefined>): void {
-    const resolved = this.core.gridOptions;
-    resolved.paginationMode = config.mode === "server" ? "server" : "client";
-    const page = normalizeFinite(config.page, 1, true);
-    const total = normalizeFinite(config.total, 0, true);
-    if (page !== undefined) resolved.paginationPage = page;
-    if (total !== undefined) resolved.paginationTotal = total;
-    if (config.pageSize != null) resolved.paginationPageSize = config.pageSize;
-    if (config.pageSizeOptions != null) resolved.paginationPageSizeOptions = config.pageSizeOptions;
-    if (config.showTotal != null) resolved.paginationShowTotal = config.showTotal;
-    if (config.showPageSizeSelector != null) {
-      resolved.paginationShowSizeSelector = config.showPageSizeSelector;
-    }
+  private paginationState(): readonly (number | string | boolean)[] {
+    const rowModel = this.core.rowModel;
+    const active = rowModel.paginationActive;
+    return active ? [active, this.core.gridOptions.paginationMode, rowModel.getCurrentPage(),
+      this.core.gridOptions.paginationPageSize, rowModel.getTotalRowCount()] : [active];
+  }
+
+  private publishPaginationUpdate(previous: readonly (number | string | boolean)[]): void {
+    this.core.paginationBar.rebuild();
+    const current = this.paginationState();
+    if (current.some((value, index) => value !== previous[index])) this.core.rowModel.emitPaginationChanged("options");
   }
 
   private updatePresentationOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     if (hasOwnOption(options, "rowStyleRules")) {
-      this.core.gridOptions.rowStyleRules = Array.isArray(options.rowStyleRules) ? options.rowStyleRules : [];
+      this.core.gridOptions.rowStyleRules = optionArray(options.rowStyleRules);
       effects.cells = true;
       this.core.requestUpdate({ pinned: true });
     }
     this.updateWatermarkAndStatus(options, effects);
-    this.updateSizePreset(options, effects);
     const resolved = this.core.gridOptions;
     if (copyChangedOption(options, resolved, "stripedRows")) {
       this.core.skeleton.setStriped(resolved.stripedRows);
@@ -722,36 +748,35 @@ export class GridApiImpl<TData = any> {
       Object.assign(resolved, resolveWatermark(options));
       this.core.watermarkService.refresh();
     }
-    this.updateStatusOptions(options);
+    copyOptions(options, resolved, ["suppressClipboard", "contextMenu", "columnMenu", "fillHandle"]);
+    if (options.statusBar !== undefined) {
+      Object.assign(resolved, resolveStatusBar(options.statusBar, resolved.statusBarPanels));
+      this.core.statusBarService.rebuild();
+    }
     if (hasOwnOption(options, "summaryMethod")) {
       resolved.summaryMethod = options.summaryMethod;
       effects.summary = true;
     }
   }
 
-  private updateStatusOptions(options: Partial<GridOptions<TData>>): void {
+  private updateHeights(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
-    copyOptions(options, resolved, ["suppressClipboard", "contextMenu", "columnMenu", "fillHandle"]);
-    if (options.statusBar !== undefined) {
-      resolved.statusBarEnabled =
-        options.statusBar === true || (typeof options.statusBar === "object" && options.statusBar != null);
-      if (typeof options.statusBar === "object" && options.statusBar?.panels) {
-        resolved.statusBarPanels = options.statusBar.panels;
-      }
-      this.core.statusBarService.rebuild();
-    }
-  }
-
-  private updateSizePreset(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const { size } = options;
-    if (size == null || !hasOwnOption(GRID_SIZE_PRESETS, size) || size === this.core.gridOptions.size) return;
-    const preset = GRID_SIZE_PRESETS[size];
-    this.core.gridOptions.size = size;
-    this.core.gridOptions.rowHeight = options.rowHeight ?? preset.rowHeight;
-    this.core.gridOptions.headerHeight = options.headerHeight ?? preset.headerHeight;
-    this.core.skeleton.applySize(size);
-    effects.layout = true;
-    effects.header = true;
+    if (size != null && size !== resolved.size && hasOwnOption(GRID_SIZE_PRESETS, size)) {
+      resolved.size = size;
+      this.core.skeleton.applySize(size);
+      effects.layout = true;
+      effects.header = true;
+    }
+    const preset = GRID_SIZE_PRESETS[resolved.size];
+    for (const key of GRID_HEIGHTS) {
+      const override = this.heightOverrides[key] = normalizeFinite(options[key], 1) ?? this.heightOverrides[key];
+      const height = override ?? preset[key];
+      if (height === resolved[key]) continue;
+      resolved[key] = height;
+      effects.layout = true;
+      if (key === "headerHeight") effects.header = true;
+    }
   }
 
   private updateAccessibilityOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
@@ -761,7 +786,7 @@ export class GridApiImpl<TData = any> {
       effects.header = true;
     }
     this.updateAriaLabels(options);
-    this.updateOverlayOptions(options);
+    this.updateOverlayOptions(options, effects);
   }
 
   private updateAriaLabels(options: Partial<GridOptions<TData>>): void {
@@ -775,15 +800,16 @@ export class GridApiImpl<TData = any> {
     if (changed) this.core.skeleton.applyAriaLabels(resolved);
   }
 
-  private updateOverlayOptions(options: Partial<GridOptions<TData>>): void {
+  private updateOverlayOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
     for (const key of ["overlayNoRowsTemplate", "overlayLoadingTemplate", "overlayErrorTemplate"] as const) {
       if (hasOwnOption(options, key)) resolved[key] = options[key] ?? VALUE_DEFAULTS[key];
     }
     copyOptions(options, resolved, ["allowUnsafeOverlayHtml"]);
-    if (hasOwnOption(options, "className")) {
+    if (hasOwnOption(options, "className") && (options.className ?? "") !== resolved.className) {
       resolved.className = options.className ?? "";
       this.core.skeleton.setCustomClass(resolved.className);
+      effects.layout = true;
     }
     copyOptions(options, resolved, ["loading"]);
     if (hasOwnOption(options, "error")) resolved.error = options.error ?? null;
@@ -810,6 +836,9 @@ export class GridApiImpl<TData = any> {
 
   private updateSelectionAndColumns(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
+    if (hasOwnOption(options, "selectOnRowClick")) {
+      resolved.selectOnRowClick = options.selectOnRowClick ?? VALUE_DEFAULTS.selectOnRowClick;
+    }
     if (copyChangedOption(options, resolved, "rowSelection")) {
       this.core.selectionService.onModeChanged();
       effects.header = true;
@@ -827,30 +856,18 @@ export class GridApiImpl<TData = any> {
     }
     if (hasOwnOption(options, "rowKey")) {
       resolved.rowKey = options.rowKey;
-      const rowKey = options.rowKey;
-      resolved.resolveRowId = rowKey
-        ? ({ data }) => rowIdFromKey(rowKey, data)
-        : undefined;
+      resolved.resolveRowId = bindRowId(options.rowKey);
       effects.needsRowRebuild = true;
     }
   }
 
   private updateHierarchyOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
-    if (copyChangedOption(options, resolved, "masterDetail")) {
-      effects.needsColumnRebuild = true;
-      effects.needsRowRebuild = true;
-    }
-    if (copyChangedOption(options, resolved, "detailToggleColumn")) {
-      effects.needsColumnRebuild = true;
-    }
-    if (copyChangedOption(options, resolved, "treeData")) {
-      effects.needsRowRebuild = true;
-      effects.needsColumnRebuild = true;
-      this.core.refreshAriaState();
-    }
-    if (copyChangedOption(options, resolved, "childrenKey")) {
-      effects.needsRowRebuild = true;
+    for (const key of ["masterDetail", "detailToggleColumn", "treeData", "childrenKey"] as const) {
+      if (!copyChangedOption(options, resolved, key)) continue;
+      if (key !== "childrenKey") effects.needsColumnRebuild = true;
+      if (key !== "detailToggleColumn") effects.needsRowRebuild = true;
+      if (key === "treeData") this.core.refreshAriaState();
     }
     if (copyOptions(options, resolved, ["isTreeRowExpandable", "loadTreeChildren"], true)) effects.cells = true;
   }
@@ -860,7 +877,7 @@ export class GridApiImpl<TData = any> {
     if (copyOptions(options, resolved, ["aggFuncs"], true)) effects.needsRowRebuild = true;
     if (copyOptions(options, resolved, ["components", "actionPolicy"], true)) effects.cells = true;
     if (hasOwnOption(options, "features")) {
-      resolved.features = Array.isArray(options.features) ? options.features : [];
+      resolved.features = optionArray(options.features);
       effects.needsFeatureReload = true;
     }
     this.updateProcessorOptions(options, effects);
@@ -882,7 +899,11 @@ export class GridApiImpl<TData = any> {
   private updatePersistenceOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
     if (!hasOwnOption(options, "persistence")) return;
+    const previous = resolved.persistence;
     resolved.persistence = normalizePersistence(options.persistence);
+    if (previous?.key !== resolved.persistence?.key || previous?.store !== resolved.persistence?.store) {
+      this.core.flushGridStateSave(previous);
+    }
     effects.needsStateLoad = true;
   }
 
@@ -918,9 +939,7 @@ export class GridApiImpl<TData = any> {
     const resolved = this.core.gridOptions;
     if (hasOwnOption(options, "datasource") && options.datasource !== resolved.datasource) {
       resolved.datasource = options.datasource;
-      resolved.paginationEnabled = options.datasource == null && resolved.paginationEnabled;
       effects.datasourceChanged = true;
-      this.core.paginationBar.rebuild();
     }
     if (copyOptions(options, resolved, ["detailRowRenderer", "isRowExpandable"], true)) effects.cells = true;
   }
@@ -948,7 +967,8 @@ export class GridApiImpl<TData = any> {
       this.core.skeleton.updateHeights(resolved.rowHeight, resolved.headerHeight);
     }
     if (options.columnMenu != null && options.columnMenu !== previousColumnMenu) {
-      effects.header = true;
+      this.core.columnSizing.needsHeaderMeasure = true;
+      effects.header = effects.layout = true;
     }
     if (effects.stateToApply) this.applyState(effects.stateToApply);
     if (effects.pool) effects.cells = undefined;
@@ -989,7 +1009,10 @@ export class GridApiImpl<TData = any> {
       void this.core.rowModel.onDatasourceChanged();
       return;
     }
-    if (!refreshRows) return;
+    if (!refreshRows) {
+      if (effects.pagination) this.core.rowModel.refreshPagination();
+      return;
+    }
     if (!this.core.rowModel.isInfinite && effects.needsRowRebuild) {
       this.setRowData(this.core.gridOptions.rowData);
     } else {
@@ -1004,14 +1027,21 @@ export class GridApiImpl<TData = any> {
 
   getDataAsMatrix(params: MatrixExportParams = {}): unknown[][] {
     const cols = this.core.columnModel.getOrderedVisible().filter(isValueColumn);
-    const header = params.includeHeader === false ? [] : [cols.map(column => column.colDef.headerName ?? column.colDef.field ?? column.id)];
-    if (params.headersOnly) return header;
+    const matrix: unknown[][] = params.includeHeader === false
+      ? [] : [cols.map(columnLabel)];
+    if (params.headersOnly) return matrix;
     const nodes = params.onlySelected ? this.core.selectionService.getSelectedNodes().sort((left, right) => left.rowIndex - right.rowIndex)
       : params.onlyAllDisplayed ? this.core.rowModel.getDisplayedRows() : this.core.rowModel.getPipelineRows();
-    return [...header, ...nodes.filter(node => !node.isDetail && !node.isGroup).map(node => cols.map(column => {
-      const value = serializeColumnValue(this.core, node, column, params.target ?? "xlsx");
-      return params.protectFormulas === false ? value : sanitizeFormulaCell(value);
-    }))];
+    const target = params.target ?? "xlsx";
+    const protectFormulas = params.protectFormulas !== false;
+    for (const node of nodes) {
+      if (!isDataRow(node)) continue;
+      matrix.push(cols.map(column => {
+        const value = serializeColumnValue(this.core, node, column, target);
+        return protectFormulas ? sanitizeFormulaCell(value) : value;
+      }));
+    }
+    return matrix;
   }
 
   getState(): GridState {
@@ -1052,19 +1082,19 @@ export class GridApiImpl<TData = any> {
 
   private restoreStateSections(state: GridState, sections: ReadonlySet<GridStateSection>): void {
     if (sections.has("columns")) {
-      this.core.columnModel.applyColumnState(state.columns ?? []);
+      this.core.columnModel.applyColumnState(state.columns);
     }
-    if (sections.has("sort")) this.core.columnModel.applySortModel(state.sortModel ?? []);
+    if (sections.has("sort")) this.core.columnModel.applySortModel(state.sortModel);
     if (sections.has("filter")) {
-      this.core.rowModel.setFilterModel(state.filterModel ?? {});
+      this.core.rowModel.setFilterModel(state.filterModel);
       this.core.rowModel.setAdvancedFilterModel(state.advancedFilterModel);
       this.core.rowModel.setQuickFilter(state.quickFilterText);
     }
     if (sections.has("expansion")) {
-      this.core.rowModel.restoreExpansion(state.expandedRowIds ?? [], state.expandedGroupIds ?? []);
+      this.core.rowModel.restoreExpansion(state.expandedRowIds, state.expandedGroupIds);
     }
-    if (sections.has("pagination") && state.pagination) {
-      this.core.gridOptions.paginationEnabled = state.pagination.enabled && !this.core.rowModel.isInfinite;
+    if (sections.has("pagination")) {
+      if (!this.core.rowModel.isInfinite) this.core.gridOptions.paginationEnabled = state.pagination.enabled;
       this.core.rowModel.restorePagination(state.pagination.page, state.pagination.pageSize);
       this.core.paginationBar.rebuild();
     }
@@ -1081,15 +1111,13 @@ export class GridApiImpl<TData = any> {
     }
     this.core.headerRenderer.refreshSortIndicators();
     this.core.headerRenderer.refreshFilterIcons();
-    if (sections.has("selection")) this.core.selectionService.restoreSelection(state.selectedRowIds ?? []);
+    if (sections.has("selection")) this.core.selectionService.restoreSelection(state.selectedRowIds);
   }
 
   private emitStateEvents(sections: ReadonlySet<GridStateSection>): void {
     if (sections.has("sort")) this.core.emit("sortChanged", { sortModel: this.core.columnModel.getSortModel() });
     if (sections.has("filter")) this.core.emitFilterChanged();
-    if (sections.has("pagination")) {
-      this.core.rowModel.emitPaginationChanged(this.core.gridOptions.paginationPageSize);
-    }
+    if (sections.has("pagination")) this.core.rowModel.emitPaginationChanged();
   }
 
   destroy(): void {
@@ -1124,8 +1152,8 @@ const DOMAIN_FACTORIES = {
 } satisfies DomainFactories;
 
 /** Creates the deliberately small public facade; GridApiImpl never escapes Core. */
-export function createGridApi<TData>(core: GridCore<TData>): GridApi<TData> {
-  const impl = new GridApiImpl(core);
+export function createGridApi<TData>(core: GridCore<TData>, options: GridOptions<TData>): GridApi<TData> {
+  const impl = new GridApiImpl(core, options);
   const api = {} as GridApi<TData>;
   for (const [key, create] of Object.entries(DOMAIN_FACTORIES)) {
     let domain: object | undefined;
@@ -1147,6 +1175,8 @@ export function createGridApi<TData>(core: GridCore<TData>): GridApi<TData> {
   attachAdapterLifecycle(api, {
     suspend: () => core.suspend(), resume: () => api.view.refreshLayout(),
     canReplaceData: () => !core.editingService.isEditing() && core.changeTracker.getDirtyRowIds().length === 0,
+    clientRowIndex: (node) => core.gridOptions.paginationMode === "client" && core.rowModel.paginationActive
+      ? core.rowModel.getPipelineRows().indexOf(node) : -1,
     readCell: (rowId, colId) => {
       const node = core.rowModel.getNodeById(rowId);
       const column = core.columnModel.getColumn(colId);

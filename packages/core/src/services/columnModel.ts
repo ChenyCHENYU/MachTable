@@ -1,7 +1,8 @@
 import { normalizePositive } from "../lib/optionValues";
 import type { GridCore } from "../core/gridCore";
 import { Column, isValueColumn } from "./column";
-import { ColumnGroup } from "./columnGroup";
+import { collectLeafColumns, ColumnGroup } from "./columnGroup";
+import { ColumnViewportIndex } from "./columnViewportIndex";
 import type {
   ColDef,
   ColDefOrGroup,
@@ -13,7 +14,7 @@ import type {
 } from "../types/colDef";
 import { isColDefGroup } from "../types/colDef";
 import { hasColumnType, mergeColDef } from "../core/resolveOptions";
-import { computeColumnWidths, fitColumnWidths, clampWidth, DEFAULT_COLUMN_WIDTH } from "../lib/layout";
+import { computeColumnWidths, fitColumnWidths, clampWidth, DEFAULT_COLUMN_WIDTH, type WidthInput } from "../lib/layout";
 import { indexColumn } from "../lib/presetColumns";
 
 export type PaneType = "left" | "center" | "right";
@@ -42,8 +43,8 @@ function carryColumnViewState(column: Column, previous: Column): void {
   const after = column.colDef;
   column.manualWidth = previous.manualWidth;
   // An automatic measurement must not mask a newly declared width.
-  if ((before.width === after.width && before.autoWidth === after.autoWidth) ||
-    before.width != null || before.autoWidth === false) {
+  if (before.width === after.width &&
+    (before.autoWidth === after.autoWidth || before.width != null || before.autoWidth === false)) {
     column.contentWidth = previous.contentWidth;
   }
   if (previous.manualWidth != null || previous.flex !== (normalizePositive(before.flex) ?? null)) column.flex = previous.flex;
@@ -56,9 +57,11 @@ export class ColumnModel {
   private leafColumns: Column[] = [];
   private columnById = new Map<string, Column>();
   private rootChildren: ColumnTree = [];
-  private leftPaneColumns: Column[] = [];
-  private centerPaneColumns: Column[] = [];
-  private rightPaneColumns: Column[] = [];
+  private columnsByPane: Record<PaneType, Column[]> = { left: [], center: [], right: [] };
+  private visibleOrder: readonly Column[] = [];
+  readonly paneWidths = {
+    left: new ColumnViewportIndex(), center: new ColumnViewportIndex(), right: new ColumnViewportIndex()
+  };
   private activeSorts: SortModelItem[] = [];
   private sourceDefinitions: ColDefOrGroup<any>[] = [];
   private preferredOrders = new Map<string, string[]>();
@@ -119,7 +122,7 @@ export class ColumnModel {
     }
 
     if (this.preferredOrders.size) this.reconcileColumnOrder();
-    this.leafColumns = this.collectLeaves(this.rootChildren);
+    this.leafColumns = collectLeafColumns(this.rootChildren);
     this.columnById = new Map(this.leafColumns.map(column => [column.id, column]));
     this.headerDepth = this.leafColumns.reduce((max, c) => Math.max(max, c.level + 1), 1);
 
@@ -152,22 +155,20 @@ export class ColumnModel {
     this.rootChildren.splice(insertion === -1 ? this.rootChildren.length : insertion, 0, column);
   }
 
-  private collectLeaves(children: (ColumnGroup<any> | Column<any>)[], out: Column<any>[] = []): Column<any>[] {
-    for (const child of children) {
-      if (child instanceof ColumnGroup) this.collectLeaves(child.children, out);
-      else out.push(child);
-    }
-    return out;
-  }
-
   private regroup(): void {
     this.preserveWidths = false;
-    const visible = this.leafColumns.filter((c) => !c.hide);
-    this.leftPaneColumns = visible.filter((c) => c.pinned === "left");
-    this.rightPaneColumns = visible.filter((c) => c.pinned === "right");
-    this.centerPaneColumns = visible.filter((c) => c.pinned === null);
+    const panes: Record<PaneType, Column[]> = { left: [], center: [], right: [] };
+    for (const column of this.leafColumns) {
+      if (column.hide) continue;
+      const pin = column.pinned;
+      if (pin === null) panes.center.push(column);
+      else if (pin === "left" || pin === "right") panes[pin].push(column);
+    }
+    this.columnsByPane = panes;
+    this.visibleOrder = [...panes.left, ...panes.center, ...panes.right];
     this.flatIndexById.clear();
-    this.getOrderedVisible().forEach((c, i) => this.flatIndexById.set(c.id, i));
+    this.visibleOrder.forEach((c, i) => this.flatIndexById.set(c.id, i));
+    this.updatePaneWidths();
   }
 
   getFlatIndex(colId: string): number {
@@ -195,11 +196,30 @@ export class ColumnModel {
   }
 
   getPaneColumns(pane: PaneType): Column[] {
-    return pane === "left" ? this.leftPaneColumns : pane === "right" ? this.rightPaneColumns : this.centerPaneColumns;
+    return this.columnsByPane[pane];
   }
 
-  getOrderedVisible(): Column[] {
-    return [...this.leftPaneColumns, ...this.centerPaneColumns, ...this.rightPaneColumns];
+  getCenterWindow(): { first: number; lastExcl: number } {
+    const lastExcl = this.columnsByPane.center.length;
+    if (lastExcl <= 20) return { first: 0, lastExcl };
+    const viewport = this.core.skeleton.bodyViewports.center;
+    return this.paneWidths.center.visibleRange(viewport.scrollLeft, viewport.clientWidth);
+  }
+
+  getPaneOffset(pane: PaneType): number {
+    if (pane === "left") return 0;
+    return this.columnsByPane.left.length + (pane === "right" ? this.columnsByPane.center.length : 0);
+  }
+
+  scrollColumnIntoView(column: Column): void {
+    if (column.pinned || column.hide) return;
+    this.paneWidths.center.scrollColumnIntoView(
+      this.core.skeleton.bodyViewports.center, this.getFlatIndex(column.id) - this.columnsByPane.left.length
+    );
+  }
+
+  getOrderedVisible(): readonly Column[] {
+    return this.visibleOrder;
   }
 
   getRowGroupColumns(): Column[] {
@@ -212,21 +232,21 @@ export class ColumnModel {
 
   getGroupLabelColumn(): Column | undefined {
     const ordered = this.getOrderedVisible();
-    return this.centerPaneColumns.find(isValueColumn) ?? ordered.find(isValueColumn) ?? ordered[0];
+    return this.columnsByPane.center.find(isValueColumn) ?? ordered.find(isValueColumn) ?? ordered[0];
   }
 
   paneOf(column: Column): PaneType {
     return column.pinned === "left" ? "left" : column.pinned === "right" ? "right" : "center";
   }
 
-  computeLayout(viewportWidth: number): void {
+  computeLayout(viewportWidth: number): boolean {
     const containerWidth = this.core.skeleton.bodyEl.clientWidth;
     const preserve = this.preserveWidths && containerWidth === this.viewportWidth;
     this.viewportWidth = containerWidth;
 
     let available = viewportWidth;
     const scalable: Column[] = [];
-    const inputs: ReturnType<ColumnModel["widthInputOf"]>[] = [];
+    const inputs: WidthInput[] = [];
     for (const column of this.getOrderedVisible()) {
       const input = this.widthInputOf(column);
       if (preserve || column.pinned != null || column.colDef.suppressSizeToFit || column.manualWidth != null) {
@@ -252,14 +272,24 @@ export class ColumnModel {
     scalable.forEach((column, index) => {
       column.currentWidth = widths[index];
     });
+    return this.updatePaneWidths();
   }
 
-  private widthInputOf(c: Column): { width?: number; minWidth?: number; maxWidth?: number; flex?: number } {
-    const def = c.colDef;
+  /** Commit one set of offsets for header, body, and pinned rows to share. */
+  private updatePaneWidths(): boolean {
+    let changed = false;
+    for (const pane of ["left", "center", "right"] as const) {
+      changed = this.paneWidths[pane].update(this.columnsByPane[pane]) || changed;
+    }
+    return changed;
+  }
+
+  /** Fit can use the layout's current widths while retaining the same bounds. */
+  widthInputOf(c: Column, width = c.manualWidth ?? c.contentWidth ?? c.colDef.width): WidthInput {
     return {
-      width: c.manualWidth ?? c.contentWidth ?? def.width ?? undefined,
-      minWidth: c.minWidth ?? def.minWidth,
-      maxWidth: def.maxWidth,
+      width,
+      minWidth: c.minWidth ?? c.colDef.minWidth,
+      maxWidth: c.colDef.maxWidth,
       flex: c.manualWidth == null ? c.flex ?? undefined : undefined
     };
   }
@@ -320,7 +350,7 @@ export class ColumnModel {
       this.preferredOrders.set(this.orderScope(column), siblings.filter(sibling => sibling.movable).map(sibling => sibling.id));
     }
 
-    this.leafColumns = this.collectLeaves(this.rootChildren);
+    this.leafColumns = collectLeafColumns(this.rootChildren);
     this.regroup();
     return true;
   }
@@ -385,7 +415,7 @@ export class ColumnModel {
         this.preferredOrders.set(scope, columns.map(column => column.id));
       }
     });
-    this.leafColumns = this.collectLeaves(this.rootChildren);
+    this.leafColumns = collectLeafColumns(this.rootChildren);
   }
 
   private orderScope(column: Column): string {

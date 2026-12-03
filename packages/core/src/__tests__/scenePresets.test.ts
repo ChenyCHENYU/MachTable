@@ -171,6 +171,29 @@ describe("built-in table scenes", () => {
     expect(mergeMachTableConfig(parent, { defaultPreset: false }).defaultPreset).toBe(false);
   });
 
+  it("inherits undefined across nested objects and layers while preserving false", () => {
+    const parent = normalizeMachTableConfig({
+      defaults: { theme: "dark", defaultColDef: { sortable: true }, pagination: { showPageJump: true, pageSize: 15 } },
+      columnTypes: { amount: { align: "right" } },
+      presets: { work: { pagination: { showTotal: false } } },
+      defaultPreset: "work"
+    });
+    const scoped = mergeMachTableConfig(parent, {
+      defaults: { theme: undefined, defaultColDef: { sortable: undefined }, pagination: { pageSize: undefined } },
+      columnTypes: { amount: { align: undefined, resizable: false } },
+      presets: { work: { pagination: { showTotal: undefined } } }
+    });
+    const resolved = resolveMachTableGridOptions(scoped, undefined, {
+      theme: undefined, defaultColDef: { sortable: undefined, filter: false }, pagination: { showPageJump: undefined }
+    });
+    expect(resolved.options).toMatchObject({
+      theme: "dark", defaultColDef: { sortable: true, filter: false }, columnTypes: { amount: { align: "right", resizable: false } },
+      pagination: { showPageJump: true, showTotal: false, pageSize: 15 }
+    });
+    expect(resolved.explain("theme").source).toBe("application defaults");
+    expect(resolveMachTableGridOptions(scoped, undefined, { pagination: false }).options.pagination).toBe(false);
+  });
+
   it("returns fresh scene options, including values exposed by explain", () => {
     const config = normalizeMachTableConfig();
     const first = resolveMachTableGridOptions(config, "detail", {});

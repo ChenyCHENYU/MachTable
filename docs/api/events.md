@@ -111,10 +111,10 @@ onGridReady: (e) => { /* grid 可交互，e.api 即命令接口 */ }
 ### `paginationChanged`
 
 ```ts
-{ page, pageSize, pageCount, total }
+{ page, pageSize, pageCount, total, source?: "options" }
 ```
 
-翻页 / 每页条数变化 / 运行时开关时触发。
+翻页、每页条数变化或运行时配置改变有效分页状态时触发。`source: "options"` 表示 `updateOptions` 已提交受控状态。手动实现服务端分页时，用其区分表格发出的导航请求，避免再请求一次刚提交的数据。
 
 ## 使用示例
 

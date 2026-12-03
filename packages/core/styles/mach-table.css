@@ -70,8 +70,17 @@
   contain: layout style;
 }
 
+/* Carry the available height through framework hosts in fixed panels. */
+:where(:is(.mach-vue-host, .mach-react-host):has(> .mach-root:not(.mach-dom-layout--auto-height))) {
+  height: 100%;
+}
+
 .mach-root.mach-dom-layout--auto-height {
   height: auto;
+}
+
+.mach-root:where(.mach-short),
+.mach-root.mach-dom-layout--auto-height {
   min-height: 0;
 }
 
@@ -318,11 +327,14 @@
 .mach-header-row {
   position: absolute;
   left: 0;
+  /* An empty part of a lower row must not cover a leaf that spans it. */
+  pointer-events: none;
 }
 
 .mach-header-row .mach-header-cell {
   position: absolute;
   top: 0;
+  pointer-events: auto;
 }
 
 .mach-header-cell--group {
@@ -412,7 +424,7 @@
   font-weight: 600;
 }
 
-.mach-filter-btn {
+:is(.mach-filter-btn, .mach-menu-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -423,79 +435,36 @@
   border-radius: var(--mach-radius-sm);
   background: transparent;
   color: inherit;
-  opacity: 0.36;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: opacity var(--mach-transition), color var(--mach-transition), background-color var(--mach-transition);
-}
-
-.mach-filter-btn svg {
-  width: 12px;
-  height: 12px;
-  pointer-events: none;
-}
-
-.mach-header-cell:hover .mach-filter-btn,
-.mach-header-cell:hover .mach-menu-btn {
   opacity: 0.62;
-}
-
-.mach-filter-btn:hover {
-  opacity: 1;
-  background: var(--mach-row-hover-bg);
-}
-
-.mach-filter-btn--active {
-  opacity: 1;
-  color: var(--mach-primary);
-}
-
-.mach-filter-tag {
-  display: inline-flex;
-  align-items: center;
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 6px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 999px;
-  background: var(--mach-primary-weak);
-  color: var(--mach-primary);
-  font-size: 10px;
-  font-weight: 500;
-  flex-shrink: 0;
-}
-
-.mach-menu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: var(--mach-radius-sm);
-  background: transparent;
-  color: inherit;
-  opacity: 0.36;
   cursor: pointer;
   flex-shrink: 0;
-  font-size: 12px;
-  line-height: 1;
   transition: opacity var(--mach-transition), color var(--mach-transition), background-color var(--mach-transition);
 }
 
-.mach-menu-btn:hover {
+:is(.mach-filter-btn, .mach-menu-btn) svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+:where(.mach-header-cell:hover) :is(.mach-filter-btn, .mach-menu-btn) {
+  opacity: 0.82;
+}
+
+:is(.mach-filter-btn, .mach-menu-btn):is(:hover, :focus-visible, [aria-expanded="true"]) {
   opacity: 1;
   background: var(--mach-row-hover-bg);
 }
 
-.mach-menu-btn svg {
-  width: 12px;
-  height: 12px;
-  pointer-events: none;
+:is(.mach-filter-btn, .mach-menu-btn):focus-visible {
+  outline: 2px solid var(--mach-primary);
+  outline-offset: -2px;
+}
+
+.mach-filter-btn--active,
+:is(.mach-filter-btn, .mach-menu-btn)[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--mach-primary);
 }
 
 .mach-header-resize {
@@ -1460,7 +1429,6 @@
 
 .mach-select-listbox--open {
   display: flex;
-  animation: mach-select-listbox-in .12s ease-out;
 }
 
 .mach-select-option {
@@ -1506,15 +1474,6 @@
 .mach-select-option:disabled {
   opacity: .42;
   cursor: not-allowed;
-}
-
-@keyframes mach-select-listbox-in {
-  from { transform: translateY(-3px) scale(.99); }
-  to { transform: translateY(0) scale(1); }
-}
-
-.mach-select-listbox--above {
-  transform-origin: bottom;
 }
 
 .mach-filter-select-control {
@@ -1617,6 +1576,8 @@
   gap: 10px;
   width: 224px;
   max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
   padding: 12px;
   background: var(--mach-body-bg);
   color: var(--mach-body-fg);
@@ -1654,10 +1615,7 @@
 }
 
 @keyframes mach-filter-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px) scale(0.99);
-  }
+  from { opacity: 0; }
 }
 
 .mach-filter-set-list {
@@ -1730,10 +1688,9 @@
 .mach-column-panel {
   min-width: 220px;
   max-height: 70vh;
-  overflow: auto;
 }
 
-.mach-column-panel[role="dialog"] {
+.mach-column-workbench {
   width: min(440px, calc(100vw - 16px));
 }
 
@@ -2098,6 +2055,7 @@
   display: flex;
   flex-direction: column;
   width: min(340px, calc(100vw - 24px));
+  max-width: 100%;
   height: 100%;
   background: var(--mach-body-bg);
   color: var(--mach-body-fg);
@@ -2338,6 +2296,12 @@
   word-break: break-word;
 }
 
+.mach-tooltip--header {
+  max-width: min(320px, calc(100vw - 16px));
+  pointer-events: auto;
+  white-space: pre-line;
+}
+
 .mach-cell--flash {
   animation: mach-flash 0.8s ease-out;
 }
@@ -2395,16 +2359,20 @@
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 24px;
-  border: var(--mach-border-width) solid var(--mach-border-color);
-  border-radius: var(--mach-radius-sm);
-  background: var(--mach-body-bg);
-  color: var(--mach-header-fg);
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
   transition: border-color var(--mach-transition), color var(--mach-transition),
     background-color var(--mach-transition);
+}
+
+.mach-pagination-btn,
+.mach-pagination-jump input {
+  height: 24px;
+  border: var(--mach-border-width) solid var(--mach-border-color);
+  border-radius: var(--mach-radius-sm);
+  background: var(--mach-body-bg);
+  color: var(--mach-header-fg);
 }
 
 .mach-pagination-btn:hover:not(:disabled) {
@@ -2432,6 +2400,26 @@
   border-radius: var(--mach-radius-sm);
   color: var(--mach-header-fg);
   box-shadow: none;
+}
+
+.mach-pagination:has(.mach-pagination-jump) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 40px;
+  padding-block: 7px;
+}
+
+.mach-pagination-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mach-pagination-jump input {
+  width: 7ch;
+  padding: 0 4px;
+  font: inherit;
+  text-align: center;
 }
 
 .mach-watermark {
@@ -2484,7 +2472,8 @@
   justify-content: flex-end;
 }
 
-.mach-header-cell--center .mach-header-label {
+.mach-header-cell--center .mach-header-label,
+.mach-header-label--group {
   text-align: center;
 }
 

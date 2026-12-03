@@ -2,32 +2,31 @@ import type { GridOptions, GridSize, ResolvedGridOptions } from "../types/option
 import type { ColDef } from "../types/colDef";
 import { getByPath } from "../lib/path";
 import { normalizeAdvancedFilterModel } from "../lib/advancedFilter";
-import { finiteAtLeast, hasOwnOption, normalizeFinite, normalizePersistence } from "../lib/optionValues";
+import { optionArray, finiteAtLeast, hasOwnOption, normalizeFinite, normalizePersistence } from "../lib/optionValues";
+import { applySchemaFilterPolicy } from "../lib/schema";
 
 export const DEFAULT_COL_DEF: Partial<ColDef> = {
   align: "center",
   sortable: true,
   resizable: true,
   movable: true,
-  filter: false,
   minWidth: 80
 };
 
 export interface GridSizePreset {
   rowHeight: number;
   headerHeight: number;
-  fontSize: number;
-  cellPadding: number;
 }
 
 export const GRID_SIZE_PRESETS: Record<GridSize, GridSizePreset> = {
-  compact: { rowHeight: 30, headerHeight: 34, fontSize: 12, cellPadding: 6 },
-  normal: { rowHeight: 36, headerHeight: 40, fontSize: 13, cellPadding: 9 },
-  large: { rowHeight: 44, headerHeight: 48, fontSize: 14, cellPadding: 12 }
+  compact: { rowHeight: 30, headerHeight: 34 },
+  normal: { rowHeight: 36, headerHeight: 40 },
+  large: { rowHeight: 44, headerHeight: 48 }
 };
 
 // Primitive defaults share one immutable schema; object defaults remain grid-local.
 export const VALUE_DEFAULTS = {
+  selectOnRowClick: true,
   multiSort: true,
   stripedRows: false,
   showCellBorders: false,
@@ -79,16 +78,8 @@ function resolveSize(value: GridOptions["size"]): GridSize {
   return value && hasOwnOption(GRID_SIZE_PRESETS, value) ? value : "normal";
 }
 
-function resolvePageSizeOptions<TData>(options: GridOptions<TData>, pageSize: number): number[] {
-  const requested =
-    typeof options.pagination === "object" && Array.isArray(options.pagination?.pageSizeOptions)
-      ? options.pagination.pageSizeOptions
-      : undefined;
-  const values = requested
-    ? [...new Set(requested.map((value) => finiteAtLeast(value, 0, 1, true)).filter(Boolean))]
-    : [10, 20, 50, 100];
-  if (!values.includes(pageSize)) values.push(pageSize);
-  return values.sort((left, right) => left - right);
+export function pageAtSize(page: number, previousSize: number, nextSize: number): number {
+  return Math.floor((page - 1) * previousSize / nextSize) + 1;
 }
 
 export function rowIdFromKey<TData>(rowKey: NonNullable<GridOptions<TData>["rowKey"]>, data: TData): string {
@@ -96,15 +87,19 @@ export function rowIdFromKey<TData>(rowKey: NonNullable<GridOptions<TData>["rowK
   return value == null ? "" : String(value);
 }
 
+export function bindRowId<TData>(rowKey: GridOptions<TData>["rowKey"]): ResolvedGridOptions<TData>["resolveRowId"] {
+  return rowKey ? ({ data }) => rowIdFromKey(rowKey, data) : undefined;
+}
+
 function resolveDataAndLayout<TData>(options: GridOptions<TData>, size: GridSize) {
   const preset = GRID_SIZE_PRESETS[size];
   const rowKey = options.rowKey;
   return {
-    columnDefs: Array.isArray(options.columnDefs) ? options.columnDefs : [],
-    rowData: Array.isArray(options.rowData) ? options.rowData : [],
+    columnDefs: optionArray(options.columnDefs),
+    rowData: optionArray(options.rowData),
     defaultColDef: { ...DEFAULT_COL_DEF, ...(options.defaultColDef ?? {}) },
     columnTypes: options.columnTypes ?? {},
-    ...(rowKey ? { resolveRowId: ({ data }: { data: TData }) => rowIdFromKey(rowKey, data), rowKey } : {}),
+    ...(rowKey ? { resolveRowId: bindRowId(rowKey), rowKey } : {}),
     rowHeight: finiteAtLeast(options.rowHeight, preset.rowHeight, 1),
     detailRowHeight: finiteAtLeast(options.detailRowHeight, 240, 1),
     headerHeight: finiteAtLeast(options.headerHeight, preset.headerHeight, 1),
@@ -118,28 +113,40 @@ function resolveDataAndLayout<TData>(options: GridOptions<TData>, size: GridSize
         ? options.rowSelection
         : "none" as const,
     size,
-    pinnedTopRowData: Array.isArray(options.pinnedTopRowData) ? options.pinnedTopRowData : [],
-    pinnedBottomRowData: Array.isArray(options.pinnedBottomRowData) ? options.pinnedBottomRowData : []
+    pinnedTopRowData: optionArray(options.pinnedTopRowData),
+    pinnedBottomRowData: optionArray(options.pinnedBottomRowData)
   };
 }
 
-function resolvePagination<TData>(options: GridOptions<TData>) {
-  const config = typeof options.pagination === "object" ? options.pagination : undefined;
-  const pageSize = finiteAtLeast(
-    config?.pageSize,
-    20,
-    1,
-    true
-  );
+const defaultPagination = () => ({
+  paginationEnabled: true, paginationMode: "client" as "client" | "server", paginationPage: 1,
+  paginationTotal: 0, paginationPageSize: 20, paginationPageSizeOptions: [10, 20, 50, 100],
+  paginationShowTotal: true, paginationShowSizeSelector: true, paginationShowPageJump: false
+});
+
+type ResolvedPagination = ReturnType<typeof defaultPagination>;
+
+/** Display settings and navigation share the same validation at mount and update. */
+export function resolvePagination(pagination: GridOptions["pagination"], previous = defaultPagination()): ResolvedPagination {
+  const config = typeof pagination === "object" && pagination || {};
+  const choices = config.pageSizeOptions;
+  const mode = config.mode === "server" || config.mode === "client" ? config.mode : previous.paginationMode;
+  const pageSize = finiteAtLeast(config.pageSize, previous.paginationPageSize, 1, true);
+  const previousPage = !previous.paginationEnabled || mode !== previous.paginationMode ? 1
+    : pageAtSize(previous.paginationPage, previous.paginationPageSize, pageSize);
   return {
-    paginationEnabled: options.pagination !== false && options.datasource == null,
-    paginationMode: config?.mode === "server" ? "server" as const : "client" as const,
-    paginationPage: finiteAtLeast(config?.page, 1, 1, true),
-    paginationTotal: finiteAtLeast(config?.total, 0, 0, true),
+    // Track the requested setting. Infinite data gates only the effective pagination state.
+    paginationEnabled: pagination !== false,
+    paginationMode: mode,
+    paginationPage: finiteAtLeast(config.page, previousPage, 1, true),
+    paginationTotal: finiteAtLeast(config.total, previous.paginationTotal, 0, true),
     paginationPageSize: pageSize,
-    paginationPageSizeOptions: resolvePageSizeOptions(options, pageSize),
-    paginationShowTotal: config ? config.showTotal !== false : true,
-    paginationShowSizeSelector: config ? config.showPageSizeSelector !== false : true
+    paginationPageSizeOptions: Array.isArray(choices)
+      ? [...new Set(choices.map((value) => finiteAtLeast(value, 0, 1, true)).filter(Boolean))].sort((a, b) => a - b)
+      : previous.paginationPageSizeOptions,
+    paginationShowTotal: config.showTotal ?? previous.paginationShowTotal,
+    paginationShowSizeSelector: config.showPageSizeSelector ?? previous.paginationShowSizeSelector,
+    paginationShowPageJump: config.showPageJump ?? previous.paginationShowPageJump
   };
 }
 
@@ -158,13 +165,16 @@ function resolveInteraction(options: GridOptions) {
     persistence: normalizePersistence(options.persistence),
     locale: options.locale ?? {},
     tooltipShowDelay: finiteAtLeast(options.tooltipShowDelay, 600, 0),
-    statusBarEnabled:
-      options.statusBar === true || (typeof options.statusBar === "object" && options.statusBar != null),
-    statusBarPanels:
-      typeof options.statusBar === "object" && options.statusBar?.panels
-        ? options.statusBar.panels
-        : ["rowCount", "selectedRowCount", "rangeAggregate"] as const
+    ...resolveStatusBar(options.statusBar)
   };
+}
+
+export function resolveStatusBar(
+  statusBar: GridOptions["statusBar"],
+  panels: ResolvedGridOptions["statusBarPanels"] = ["rowCount", "selectedRowCount", "rangeAggregate"]
+): Pick<ResolvedGridOptions, "statusBarEnabled" | "statusBarPanels"> {
+  const config = typeof statusBar === "object" ? statusBar : null;
+  return { statusBarEnabled: statusBar === true || config != null, statusBarPanels: config?.panels || panels };
 }
 
 const BLOCK_CACHE_DEFAULTS = { blockSize: 100, maxBlocksInCache: 12, datasourceMaxConcurrentRequests: 4 };
@@ -218,6 +228,7 @@ const OPTIONAL_OPTION_KEYS = [
   "summaryMethod",
   "datasource",
   "getRowHeight",
+  "headerTooltips",
   "tooltipComponent",
   "getContextMenuItems",
   "initialState",
@@ -232,7 +243,7 @@ export function resolveOptions<TData>(userOptions: GridOptions<TData>): Resolved
   const resolved = {
     ...resolveValueDefaults(userOptions),
     ...resolveDataAndLayout(userOptions, size),
-    rowStyleRules: Array.isArray(userOptions.rowStyleRules) ? userOptions.rowStyleRules : [],
+    rowStyleRules: optionArray(userOptions.rowStyleRules),
     theme: userOptions.theme === "dark" || userOptions.theme === "auto" ? userOptions.theme : "light",
     editType: userOptions.editType === "fullRow" ? "fullRow" : "cell",
     editableIndicator: userOptions.editableIndicator === "always" || userOptions.editableIndicator === "none"
@@ -240,11 +251,11 @@ export function resolveOptions<TData>(userOptions: GridOptions<TData>): Resolved
     rowDragPolicy: userOptions.rowDragPolicy,
     undoStackSize: finiteAtLeast(userOptions.undoStackSize, 100, 0, true),
     asyncTransactionWaitMillis: finiteAtLeast(userOptions.asyncTransactionWaitMillis, 16, 0, true),
-    ...resolvePagination(userOptions),
+    ...resolvePagination(userOptions.pagination),
     ...resolveWatermark(userOptions),
     ...resolveInteraction(userOptions),
     ...resolveDatasource(userOptions),
-    features: Array.isArray(userOptions.features) ? userOptions.features : []
+    features: optionArray(userOptions.features)
   } as ResolvedGridOptions<TData>;
 
   for (const key of OPTIONAL_OPTION_KEYS) {
@@ -280,6 +291,7 @@ export function mergeColDef<TData>(
   }
   const merged = { ...defaults, ...typedDefaults, ...colDef } as ColDef<TData>;
   merged.align ??= defaults.align ?? "center";
+  applySchemaFilterPolicy(colDef, merged, typedDefaults.filter ?? defaults.filter);
   if (merged.status && !merged.cellRenderer) merged.cellRenderer = "statusTag";
   return merged;
 }

@@ -2,7 +2,7 @@ import type { GridCore } from "../core/gridCore";
 import type { Column } from "./column";
 import type { ContextMenuItem } from "../types/params";
 import type { RowNode } from "../types/row";
-import { applyPortalTheme, bindDismissListeners, el, clamp, textButton } from "../lib/dom";
+import { mountPortal, unmountThemedPortal, bindDismissListeners, el, handlePortalMenuKey, positionAnchoredPortal, textButton } from "../lib/dom";
 
 type ContextMenuContext = Pick<
   GridCore<any>,
@@ -10,10 +10,12 @@ type ContextMenuContext = Pick<
   | "clearRangeValues"
   | "columnModel"
   | "copyActiveRange"
+  | "eventBus"
   | "api"
   | "readCellValue"
   | "getLocaleText"
   | "gridOptions"
+  | "isDisposed"
   | "pasteFromSystemClipboard"
   | "reportError"
   | "rowModel"
@@ -22,7 +24,7 @@ type ContextMenuContext = Pick<
 
 /** @internal Consumers configure menu items without receiving this service. */
 export class ContextMenuService {
-  private panel: HTMLElement | null = null;
+  private detachMenu?: (restoreFocus?: boolean) => void;
 
   constructor(private core: ContextMenuContext) {}
 
@@ -106,50 +108,80 @@ export class ContextMenuService {
     });
   }
 
+  private captureTarget(node: RowNode<any>): () => boolean {
+    const { bodyRenderer, columnModel, rowModel } = this.core;
+    const { data, rowIndex } = node;
+    const revision = rowModel.getDataRevision();
+    const display = rowModel.getDisplayRevision();
+    const columns = columnModel.getOrderedVisible();
+    const range = bodyRenderer.getNormalizedRangeOrFocus();
+    return () => {
+      if (rowModel.getDataRevision() !== revision || rowModel.getDisplayRevision() !== display ||
+        rowModel.getDisplayedRow(rowIndex) !== node || node.data !== data || columnModel.getOrderedVisible() !== columns) return false;
+      const active = bodyRenderer.getNormalizedRangeOrFocus();
+      return range && active
+        ? range.r1 === active.r1 && range.r2 === active.r2 && range.c1 === active.c1 && range.c2 === active.c2
+        : range === active;
+    };
+  }
+
+  private mountMenu(panel: HTMLElement, current: () => boolean, x: number, y: number): void {
+    const root = this.core.skeleton.root;
+    const active = root.ownerDocument.activeElement;
+    const previousFocus = active instanceof HTMLElement && root.contains(active) ? active : root;
+    const detach = (restoreFocus = false) => {
+      if (this.detachMenu !== detach) return;
+      this.detachMenu = undefined;
+      unmountThemedPortal(panel);
+      bindDismissListeners(false, onPointer, onKey);
+      off.forEach(remove => remove());
+      if (restoreFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+    const onPointer = (event: MouseEvent) => {
+      if (!panel.contains(event.target as Node)) detach();
+    };
+    const onKey = (event: KeyboardEvent) => handlePortalMenuKey(event, panel, detach);
+    const check = () => {
+      if (this.detachMenu === detach && !current()) detach(panel.contains(root.ownerDocument.activeElement));
+    };
+    mountPortal(panel, root, root);
+    positionAnchoredPortal(panel, { left: x, top: y, bottom: y }, 0);
+    this.detachMenu = detach;
+    const events = ["modelUpdated", "paginationChanged", "displayedColumnsChanged", "rangeSelectionChanged"] as const;
+    const off = events.map(event => this.core.eventBus.on(event, check));
+    // An earlier model listener can activate an old button before this menu's listener runs.
+    panel.addEventListener("click", event => {
+      check();
+      if (this.detachMenu !== detach) event.stopPropagation();
+    }, true);
+
+    bindDismissListeners(true, onPointer, onKey);
+    panel.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+  }
+
   open(x: number, y: number, anchor?: { rowIndex: number; colId: string }): void {
     this.close();
     const resolved = this.resolveAnchor(anchor);
     if (!resolved) return;
+    const current = this.captureTarget(resolved.node);
     const panel = el("div", "mach-context-menu");
     panel.setAttribute("role", "menu");
     if (this.core.gridOptions.getContextMenuItems) {
       const items = this.readCustomItems(resolved.node, resolved.column);
       if (!items || !this.populateCustomPanel(panel, items, resolved.node, resolved.column)) return;
-      this.attach(panel, x, y);
-      return;
+    } else {
+      this.populateDefaultPanel(panel);
     }
-    this.populateDefaultPanel(panel);
-    this.attach(panel, x, y);
+    if (this.core.isDisposed() || this.detachMenu || !current()) return;
+    for (const button of panel.querySelectorAll("button")) button.setAttribute("role", "menuitem");
+    this.mountMenu(panel, current, x, y);
   }
 
-  private attach(panel: HTMLElement, x: number, y: number): void {
-    applyPortalTheme(panel, this.core.skeleton.root);
-    document.body.appendChild(panel);
-    this.panel = panel;
-    const rect = panel.getBoundingClientRect();
-    const left = clamp(x, 8, Math.max(8, window.innerWidth - rect.width - 8));
-    const top = clamp(y, 8, Math.max(8, window.innerHeight - rect.height - 8));
-    panel.style.left = `${left}px`;
-    panel.style.top = `${top}px`;
-    bindDismissListeners(true, this.docMouseDown, this.docKeyDown);
-  }
-
-  close(): void {
-    if (!this.panel) return;
-    this.panel.remove();
-    this.panel = null;
-    bindDismissListeners(false, this.docMouseDown, this.docKeyDown);
+  close(restoreFocus = false): void {
+    this.detachMenu?.(restoreFocus);
   }
 
   destroy(): void {
     this.close();
   }
-
-  private docMouseDown = (e: MouseEvent): void => {
-    if (this.panel && !this.panel.contains(e.target as Node)) this.close();
-  };
-
-  private docKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") this.close();
-  };
 }

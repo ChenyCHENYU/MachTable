@@ -227,20 +227,39 @@ describe("React workflow instance ownership", () => {
     let query!: UseMachTableQueryReturn<{ id: string }>;
     function Harness() {
       query = useMachTableQuery({ query: {}, queryKey: "stable", rowKey: "id", request, immediate: false });
-      useMachTableController({ query });
+      useMachTableController({ query, initialSearch: "Ada" });
       return null;
     }
     const root = createRoot(document.createElement("div"));
     await act(async () => root.render(createElement(StrictMode, null, createElement(Harness))));
     expect(request).not.toHaveBeenCalled();
+    expect(query.quickFilterText).toBe("Ada");
     await act(async () => {
       const pending = query.reload();
       response.resolve({ rows: [{ id: "1" }], total: 1 });
       await pending;
     });
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ quickFilterText: "Ada" }));
+    await act(async () => query.setQuickFilterText("Ada"));
     expect(request).toHaveBeenCalledOnce();
-    await act(async () => query.setQuickFilterText(null));
+    await act(async () => root.unmount());
+    await query.reload({ resetPage: true });
+    await query.retry();
     expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("queries the controller's initial search once with StrictMode=%s", async (strict) => {
+    const request = vi.fn(async () => ({ rows: [{ id: "1" }], total: 1 }));
+    function Harness() {
+      const query = useMachTableQuery({ query: {}, queryKey: "stable", rowKey: "id", request, initialPage: 2, pageSize: 1 });
+      useMachTableController({ query, initialSearch: "Ada" });
+      return null;
+    }
+    request.mockResolvedValue({ rows: [{ id: "1" }], total: 2 });
+    const root = createRoot(document.createElement("div"));
+    const component = createElement(Harness);
+    await act(async () => root.render(strict ? createElement(StrictMode, null, component) : component));
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ quickFilterText: "Ada", page: 2 }));
     await act(async () => root.unmount());
   });
 });

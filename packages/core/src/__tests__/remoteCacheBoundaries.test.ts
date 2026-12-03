@@ -57,6 +57,32 @@ describe("remote cache operation boundaries", () => {
     expect(api.rows.getCacheSnapshot().cachedBlockCount).toBe(4);
   });
 
+  it("prioritizes newly loaded visible values over an offscreen cache sample", async () => {
+    const window = vi.spyOn(BodyRenderer.prototype, "getRenderedRowRange").mockReturnValue({ first: 0, lastExcl: 1 });
+    const { api, core } = grid({
+      datasourceRowCount: 500,
+      blockSize: 50,
+      maxBlocksInCache: 8,
+      columnDefs: [{ field: "amount", valueFormatter: ({ value }) => value === 303 ? "正常长度的炉次物耗说明" : String(value) }],
+      datasource: {
+        getRows({ startRow, endRow, onSuccess }) {
+          onSuccess(Array.from({ length: endRow - startRow }, (_, offset) => ({
+            id: String(startRow + offset), amount: startRow + offset
+          })), 500);
+        }
+      }
+    });
+    await api.rows.ensureLoaded(0, 300);
+    const before = core.columnModel.getColumn("amount")!.contentWidth;
+    window.mockReturnValue({ first: 302, lastExcl: 316 });
+    await api.rows.ensureLoaded(300, 350);
+    const sample = core.columnSizing.sampleRows();
+    expect(sample.length).toBeLessThanOrEqual(100);
+    expect(sample.find(row => row.id === "303")?.data?.amount).toBe(303);
+    expect(sample.some(row => row.loading)).toBe(false);
+    expect(core.columnModel.getColumn("amount")!.contentWidth).toBeGreaterThan(before!);
+  });
+
   it("bounds retained windows and returns to the configured budget when they are released", async () => {
     const cache = new RemoteBlockCache<number>(1);
     const load = (index: number) => cache.load(index, async () => ({ rows: [index] }));
@@ -71,6 +97,19 @@ describe("remote cache operation boundaries", () => {
     cache.purge();
     await load(12);
     expect(cache.snapshot().cachedBlockCount).toBe(1);
+  });
+
+  it("evicts the oldest unretained block after a cached read renews its recency", async () => {
+    const evicted = vi.fn();
+    const cache = new RemoteBlockCache<number>(2, evicted);
+    const load = (index: number) => cache.load(index, async () => ({ rows: [index] }));
+    await load(0);
+    await load(1);
+    expect(cache.peek(0)?.rows).toEqual([0]);
+    await load(2);
+    expect(evicted).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ rows: [1] }));
+    expect(cache.has(0)).toBe(true);
+    expect(cache.has(2)).toBe(true);
   });
 
   it.each(["cell", "row"])("retains rendered blocks, focus and an active %s draft while other requests churn", async (mode) => {
@@ -105,6 +144,47 @@ describe("remote cache operation boundaries", () => {
     expect(api.rows.getAt(35)?.data?.amount).toBe(35);
     expect(api.rows.getAt(44)?.data?.amount).toBe(44);
     expect(api.rows.getCacheSnapshot().cachedBlockCount).toBeLessThanOrEqual(4);
+  });
+
+  it.each(["obsolete", "explicit", "focus"] as const)("advances to the latest window while handling %s inflight demand", async (owner) => {
+    const requests = new Map<number, { signal?: AbortSignal; complete(): void }>();
+    const { core, api } = grid({
+      datasourceMaxConcurrentRequests: 1,
+      datasource: {
+        getRows({ startRow, endRow, signal, onSuccess }) {
+          const complete = () => onSuccess(Array.from({ length: endRow - startRow }, (_, offset) => ({
+            id: String(startRow + offset), amount: startRow + offset
+          })), 100);
+          if (startRow === 0) complete();
+          else requests.set(startRow, { signal, complete });
+        }
+      }
+    });
+    await tick();
+    const window = vi.spyOn(core.bodyRenderer, "getRenderedRowRange");
+    const jump = (first: number) => {
+      window.mockReturnValue({ first, lastExcl: first + 1 });
+      core.rowModel.checkInfiniteScroll(first);
+    };
+    jump(20);
+    await tick();
+    const old = requests.get(20)!;
+    const explicit = owner === "explicit" ? api.rows.ensureLoaded(20, 30) : undefined;
+    if (owner === "focus") core.bodyRenderer.focusedCell = { rowIndex: 20, colId: "amount" };
+
+    for (let row = 30; row <= 90; row += 10) jump(row);
+    jump(90);
+    expect(api.rows.getCacheSnapshot().queuedRequestCount).toBe(1);
+    expect(old.signal?.aborted).toBe(owner === "obsolete");
+    if (!old.signal?.aborted) old.complete();
+    await explicit;
+    await tick();
+
+    expect([...requests.keys()]).toEqual([20, 90]);
+    requests.get(90)!.complete();
+    await tick();
+    expect(api.rows.getAt(90)?.data?.amount).toBe(90);
+    expect(api.rows.getCacheSnapshot().loadingBlockCount).toBe(0);
   });
 
   it("hands off a focused row editor before an explicit scroll returns and restores its draft", async () => {

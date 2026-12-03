@@ -21,7 +21,7 @@ const columns = [
   column.accessor("amount", { headerName: "金额", editable: true })
 ];
 const rows: Order[] = [{ id: "o-1", customer: { name: "Ada" }, amount: 99 }];
-const table = useMachTable<Order>();
+const table = useMachTable<Order>({ selection: true });
 const exposed = ref<MachTableVueExposed<Order> | null>(null);
 const search = ref("");
 
@@ -31,7 +31,11 @@ function onSelectionChanged(event: SelectionChangedEvent<Order>) {
 </script>
 
 <template>
-  <MachTableToolbar v-model="search" :api="table.api.value" />
+  <MachTableToolbar
+    v-model="search"
+    :api="table.api.value"
+    :selected-count="table.selectedRows.value.length"
+  />
   <MachTable
     :ref="table.ref"
     :column-defs="columns"

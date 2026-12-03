@@ -4,7 +4,11 @@ import type { GridApi, RowDragEndEvent } from "../../packages/core/src/index";
 
 interface Row { id: string; name: string; status: string }
 declare global {
-  interface Window { presentationApi: GridApi<Row>; presentationEvents: RowDragEndEvent<Row>[] }
+  interface Window {
+    presentationApi: GridApi<Row>;
+    presentationEvents: RowDragEndEvent<Row>[];
+    presentationPaints: number;
+  }
 }
 const root = resolve(import.meta.dirname, "../../packages/core");
 const fixtureUrl = "http://127.0.0.1:4173/__row-presentation";
@@ -134,4 +138,194 @@ test("native focus restoration cannot scroll pinned viewports independently", as
     const tops = rows.map(row => row.getBoundingClientRect().top);
     return Math.max(...tops) - Math.min(...tops);
   })).toBeLessThanOrEqual(1);
+
+  const focused = page.locator('.mach-body-pane.mach-pane--right .mach-row[data-id="P0005"] button');
+  const layouts = await page.evaluate(() => {
+    const count = window.presentationApi.diagnostics.get().performance.layoutSampleCount;
+    document.getElementById("grid")!.style.width = "880px";
+    return count;
+  });
+  await expect.poll(() => page.evaluate(() => window.presentationApi.diagnostics.get().performance.layoutSampleCount))
+    .toBeGreaterThan(layouts);
+  await expect(focused).toBeFocused();
+});
+
+test("horizontal virtualization keeps the focused native header input mounted", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("grid")!.style.width = "640px";
+    window.presentationApi.updateOptions({
+      columnLayout: "normal", rowNumber: false,
+      columnDefs: Array.from({ length: 60 }, (_, index) => ({
+        colId: `field-${index}`, field: "id", width: 80, headerName: `#${index}`,
+        ...(index === 5 && { headerComponent: () => {
+          const input = document.createElement("input");
+          input.style.width = "48px";
+          input.setAttribute("aria-label", "表头草稿");
+          return input;
+        } })
+      }))
+    });
+  });
+  const viewport = page.locator(".mach-body-viewport--scroll");
+  await viewport.evaluate(node => { node.scrollLeft = 320; });
+  await expect(page.locator('.mach-header-cell[data-col-id="field-0"]')).toHaveCount(0);
+  const input = page.getByRole("textbox", { name: "表头草稿" });
+  await input.fill("draft");
+  const native = (await input.elementHandle())!;
+  await native.evaluate(node => (node as HTMLInputElement).setSelectionRange(1, 4));
+  await viewport.evaluate(node => { node.scrollLeft = 400; });
+  await expect(page.locator('.mach-header-cell[data-col-id="field-2"]')).toHaveCount(0);
+  await expect(input).toBeFocused();
+  expect(await native.evaluate(node => {
+    const input = node as HTMLInputElement;
+    return [input.isConnected, input.value, input.selectionStart, input.selectionEnd];
+  })).toEqual([true, "draft", 1, 4]);
+});
+
+test("a hidden wide grid mounts only fixed panes, then reveals a bounded center window", async ({ page }) => {
+  const host = page.locator("#grid");
+  const viewport = host.locator(".mach-body-viewport--scroll");
+  const centerHeaders = host.locator(".mach-header-pane.mach-pane--center .mach-header-cell--leaf");
+  await page.evaluate(() => {
+    const grid = document.getElementById("grid")!;
+    grid.style.display = "none";
+    grid.style.width = "620px";
+    window.presentationApi.updateOptions({
+      rowNumber: false, columnLayout: "normal", rowSelection: "none",
+      columnDefs: [
+        { colId: "edge-left", field: "id", pinned: "left", width: 88 },
+        ...Array.from({ length: 500 }, (_, index) => ({ colId: `wide-${index}`, field: "id", width: 80 })),
+        { colId: "edge-right", field: "id", pinned: "right", width: 88 }
+      ]
+    });
+    window.presentationApi.view.flush();
+  });
+  await expect(host.locator(".mach-root")).toHaveAttribute("aria-colcount", "502");
+  await expect(centerHeaders).toHaveCount(0);
+  await expect(viewport.locator(".mach-cell")).toHaveCount(0);
+
+  await host.evaluate(element => element.style.removeProperty("display"));
+  const header = (id: string) => host.locator(`.mach-header-cell[data-col-id="${id}"]`);
+  await expect(header("wide-0")).toBeVisible();
+  await expect(header("edge-left")).toBeVisible();
+  await expect(header("edge-right")).toBeVisible();
+  expect(await centerHeaders.count()).toBeLessThan(15);
+  expect(await viewport.locator(".mach-cell").count()).toBeLessThan(500);
+
+  await viewport.evaluate(element => { element.scrollLeft = 8000; });
+  await expect(header("wide-0")).toHaveCount(0);
+  await expect(header("wide-100")).toBeVisible();
+  await expect(header("edge-right")).toBeVisible();
+});
+
+test("wide pinned rows and summary follow the body window and keep retained controls", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("grid")!.style.width = "640px";
+    window.presentationPaints = 0;
+    const makeRow = (id: string) => ({ id, name: id, status: "已下达" });
+    window.presentationApi.updateOptions({
+      rowNumber: false, columnLayout: "normal", showSummary: true,
+      pinnedTopRowData: [makeRow("top-1"), makeRow("top-2")],
+      pinnedBottomRowData: [makeRow("bottom-1"), makeRow("bottom-2")],
+      summaryMethod: ({ colId, values }) => { window.presentationPaints++; return `${colId}: ${values.length}`; },
+      columnDefs: [
+        { colId: "edge-left", field: "id", pinned: "left", width: 88 },
+        ...Array.from({ length: 500 }, (_, index) => ({
+          colId: `wide-${index}`, field: "id", width: 80,
+          ...(index === 5 && { cellRenderer: ({ value }) => {
+            if (value !== "top-1") return String(value);
+            const input = document.createElement("input");
+            input.style.width = "44px";
+            input.setAttribute("aria-label", "固定行草稿");
+            return input;
+          } })
+        })),
+        { colId: "edge-right", field: "id", pinned: "right", width: 88 }
+      ]
+    });
+  });
+  const viewport = page.locator(".mach-body-viewport--scroll");
+  const centerHeaders = page.locator(".mach-header-pane.mach-pane--center .mach-header-cell--leaf");
+  const pinnedCenter = page.locator(".mach-pinned-seg--center .mach-cell");
+  const summary = page.locator(".mach-footer");
+  const footerCenter = summary.locator(".mach-footer-row--center .mach-footer-cell");
+  await viewport.evaluate(node => { node.scrollLeft = 320; });
+  await expect(centerHeaders.and(page.locator('[data-col-id="wide-0"]'))).toHaveCount(0);
+  await expect(pinnedCenter).toHaveCount((await centerHeaders.count()) * 4);
+  await expect(footerCenter).toHaveCount(await centerHeaders.count());
+  const input = page.getByRole("textbox", { name: "固定行草稿" });
+  await input.fill("draft");
+  const savedInput = (await input.elementHandle())!;
+  const originalCalls = await page.evaluate(async () => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return window.presentationPaints;
+  });
+  const laidOut = async (id: string) => {
+    const body = page.locator(`.mach-row[data-id="P0001"] .mach-cell[data-col-id="${id}"]`);
+    const pinned = page.locator(`.mach-pinned-rows--top .mach-cell[data-col-id="${id}"]`).first();
+    const total = summary.getByText(`${id}: 100`, { exact: true });
+    await expect(body).toBeVisible();
+    await expect(total).toBeVisible();
+    const [bodyBox, pinnedBox, totalBox] = await Promise.all([body.boundingBox(), pinned.boundingBox(), total.boundingBox()]);
+    expect(pinnedBox?.x).toBeCloseTo(bodyBox!.x, 0);
+    expect(totalBox?.x).toBeCloseTo(bodyBox!.x, 0);
+  };
+  await viewport.evaluate(node => { node.scrollLeft = 400; });
+  await expect(centerHeaders.and(page.locator('[data-col-id="wide-2"]'))).toHaveCount(0);
+  await expect(input).toBeFocused();
+  expect(await savedInput.evaluate(node => [node.isConnected, (node as HTMLInputElement).value])).toEqual([true, "draft"]);
+  await viewport.evaluate(node => { node.scrollLeft = 417; });
+  await expect.poll(async () => {
+    const gridCell = await page.locator('.mach-row[data-id="P0001"] .mach-cell[data-col-id="wide-6"]').boundingBox();
+    const total = await summary.getByText("wide-6: 100", { exact: true }).boundingBox();
+    return Math.abs(gridCell!.x - total!.x);
+  }).toBeLessThan(1);
+  await laidOut("wide-6");
+  await viewport.evaluate(node => { node.scrollLeft = 32000; });
+  await laidOut("wide-401");
+  await laidOut("edge-left");
+  await laidOut("edge-right");
+  await expect(pinnedCenter).toHaveCount((await centerHeaders.count()) * 4);
+  await expect(footerCenter).toHaveCount(await centerHeaders.count());
+  expect(await centerHeaders.count()).toBeLessThan(16);
+  expect(await page.evaluate(() => window.presentationPaints)).toBe(originalCalls);
+});
+
+test("a fixed-width grid reuses retained renderers when its observed viewport narrows", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("grid")!.style.width = "960px";
+    window.presentationPaints = 0;
+    window.presentationApi.updateOptions({
+      columnLayout: "normal", rowNumber: false,
+      columnDefs: Array.from({ length: 60 }, (_, index) => ({
+        colId: `value-${index}`, field: "id", width: 80, headerName: `#${index}`,
+        cellRenderer: () => { window.presentationPaints++; return "painted"; }
+      }))
+    });
+  });
+  const retained = page.locator('.mach-row[data-id="P0001"] .mach-cell[data-col-id="value-1"]');
+  const outside = page.locator('.mach-row[data-id="P0001"] .mach-cell[data-col-id="value-13"]');
+  const outsideHeader = page.locator('.mach-header-cell--leaf[data-col-id="value-13"]');
+  await expect(outside).toHaveText("painted");
+  const before = await page.evaluate(async () => {
+    // Let initial observer work finish before measuring one width change.
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    const paints = window.presentationPaints;
+    document.getElementById("grid")!.style.width = "810px";
+    return paints;
+  });
+  await expect(outside).toHaveCount(0);
+  await expect(outsideHeader).toHaveCount(0);
+  await expect(retained).toHaveText("painted");
+  expect(await page.evaluate(() => window.presentationPaints)).toBe(before);
+  await page.evaluate(() => { document.getElementById("grid")!.style.width = "960px"; });
+  await expect(outside).toHaveText("painted");
+  await expect(outsideHeader).toHaveText("#13");
+  await page.evaluate(() => { window.presentationApi.columns.setWidth("value-0", 320); });
+  await expect(outside).toHaveCount(0);
+  await expect(outsideHeader).toHaveCount(0);
+  await page.evaluate(() => { window.presentationApi.columns.setWidth("value-0", 80); });
+  await expect(outside).toHaveText("painted");
+  await expect(outsideHeader).toHaveText("#13");
+  expect(await page.locator('.mach-body-viewport--scroll').evaluate(viewport => viewport.scrollLeft)).toBe(0);
 });

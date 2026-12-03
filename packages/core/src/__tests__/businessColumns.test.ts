@@ -21,6 +21,7 @@ describe("business column types", () => {
     expect(format("boolean", true)).toBe("是");
     expect(format("date", "not-a-date")).toBe("invalid");
     expect(types.status.cellRenderer).toBe("statusTag");
+    expect(Object.values(types).every(type => type.align === undefined)).toBe(true);
   });
 });
 

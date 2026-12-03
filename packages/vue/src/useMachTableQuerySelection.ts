@@ -1,19 +1,35 @@
-import { computed, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, customRef, reactive, watch, type Ref } from "vue";
 import type { GridApi, SelectionChangedEvent } from "@agile-team/mach-table";
+import { reconcileRemotePageSelection, type StagedRemotePage } from "@agile-team/mach-table/adapter";
 
 export type MachTableRemoteSelectionState =
   | { mode: "explicit"; selectedKeys: string[] }
   | { mode: "allMatching"; excludedKeys: string[] };
 
+export interface RemoteQuerySnapshot<TData> {
+  page: number;
+  rows: TData[];
+  total: number;
+  selectedKeys: string[];
+  selectedRows: TData[];
+  selectionState: MachTableRemoteSelectionState;
+}
+
+/** Read the shared snapshot directly. Independently cached computed fields can lag in Vue 3.2 sync watchers. */
+export function remoteQueryField<TData, Key extends keyof RemoteQuerySnapshot<TData>>(
+  view: Ref<RemoteQuerySnapshot<TData>>, key: Key,
+  set = (value: RemoteQuerySnapshot<TData>[Key]): void => { view.value = { ...view.value, [key]: value }; }
+): Ref<RemoteQuerySnapshot<TData>[Key]> {
+  return customRef(() => ({ get: () => view.value[key], set }));
+}
+
 /** Owns query-wide selection and projects it into the grid's current page. */
 export function useMachTableQuerySelection<TData>(
-  rows: Readonly<Ref<TData[]>>,
+  view: Ref<RemoteQuerySnapshot<TData>>,
   rowId: (row: TData) => string,
   pageOnly: boolean,
   getApi: () => GridApi<TData> | null
 ) {
-  const selectedKeys = ref<string[]>([]);
-  const selectedRows = shallowRef<TData[]>([]);
   // Explicit mode stores selected IDs, and allMatching mode stores exclusions.
   let selectionIds = new Set<string>();
   const selectedById = new Map<string, TData>();
@@ -23,21 +39,30 @@ export function useMachTableQuerySelection<TData>(
 
   const isSelectedId = (id: string): boolean => selectionIds.has(id) !== allMatching;
 
-  const updateSelectedRefs = (): void => {
+  const publish = (page: Pick<RemoteQuerySnapshot<TData>, "page" | "rows" | "total"> = view.value): void => {
     const keys = allMatching ? [] : [...selectionIds];
-    updatingSelectedRefs = true;
-    selectedKeys.value = keys;
-    updatingSelectedRefs = false;
     const snapshots = allMatching
       ? [...selectedById.values()]
       : keys.map((id) => selectedById.get(id));
-    selectedRows.value = snapshots.filter((row) => row !== undefined);
+    updatingSelectedRefs = true;
+    try {
+      view.value = {
+        page: page.page, rows: page.rows, total: page.total,
+        selectedKeys: reactive(keys),
+        selectedRows: snapshots.filter((row) => row !== undefined),
+        selectionState: allMatching
+          ? { mode: "allMatching", excludedKeys: [...selectionIds] }
+          : { mode: "explicit", selectedKeys: keys.slice() }
+      };
+    } finally {
+      updatingSelectedRefs = false;
+    }
   };
 
   const syncVisibleSelection = (): void => {
     const api = getApi();
     if (!api || api.isDestroyed()) return;
-    const selected = rows.value.filter((row) => isSelectedId(rowId(row)));
+    const selected = view.value.rows.filter((row) => isSelectedId(rowId(row)));
     suppressSelectionEvents = true;
     try {
       api.selection.setRows(selected, true);
@@ -47,7 +72,7 @@ export function useMachTableQuerySelection<TData>(
   };
 
   const cacheVisibleSelection = (): void => {
-    for (const row of rows.value) {
+    for (const row of view.value.rows) {
       const id = rowId(row);
       if (isSelectedId(id)) selectedById.set(id, row);
     }
@@ -64,43 +89,26 @@ export function useMachTableQuerySelection<TData>(
       selectedById.clear();
     }
     cacheVisibleSelection();
-    updateSelectedRefs();
+    publish();
     syncVisibleSelection();
   };
 
-  // selectedKeys is replaced whenever the mode or the exclusion set changes.
-  const selectionState = computed<MachTableRemoteSelectionState>(() => {
-    const keys = selectedKeys.value;
-    return allMatching
-      ? { mode: "allMatching", excludedKeys: [...selectionIds] }
-      : { mode: "explicit", selectedKeys: [...keys] };
-  });
+  const selectedKeys = remoteQueryField(view, "selectedKeys", (keys) => replaceSelection(false, keys, true));
+  const selectedRows = remoteQueryField(view, "selectedRows");
+  const selectionState = computed(() => view.value.selectionState);
 
-  const acceptPage = (pageRows: ReadonlyMap<string, TData>): void => {
-    // The query rule owns allMatching selection; only retain the accepted page's snapshots.
-    if (allMatching) {
-      selectedById.clear();
-    } else if (pageOnly) {
-      for (const id of selectionIds) {
-        if (pageRows.has(id)) continue;
-        selectionIds.delete(id);
-        selectedById.delete(id);
-      }
-    }
-    for (const [id, row] of pageRows) {
-      if (isSelectedId(id)) selectedById.set(id, row);
-      else selectedById.delete(id);
-    }
-    updateSelectedRefs();
+  const acceptPage = (page: StagedRemotePage<TData, unknown>): void => {
+    reconcileRemotePageSelection(page.pageRows, selectionIds, selectedById, allMatching, pageOnly, isSelectedId);
+    publish(page);
   };
 
   const onSelectionChanged = (event: SelectionChangedEvent<TData>): void => {
-    if (suppressSelectionEvents) return;
+    if (suppressSelectionEvents || event.source === "data") return;
     const selected = event.selectedRows;
     if (allMatching) {
       selectedById.clear();
       const visibleIds = new Set(selected.map(rowId));
-      for (const row of rows.value) {
+      for (const row of view.value.rows) {
         const id = rowId(row);
         if (visibleIds.has(id)) {
           selectionIds.delete(id);
@@ -114,7 +122,7 @@ export function useMachTableQuerySelection<TData>(
         selectionIds.clear();
         selectedById.clear();
       } else {
-        for (const row of rows.value) {
+        for (const row of view.value.rows) {
           const id = rowId(row);
           selectionIds.delete(id);
           selectedById.delete(id);
@@ -126,13 +134,14 @@ export function useMachTableQuerySelection<TData>(
         selectedById.set(id, row);
       }
     }
-    updateSelectedRefs();
+    publish();
   };
 
-  watch(selectedKeys, (keys) => {
-    if (updatingSelectedRefs) return;
+  // Keep direct array changes compatible without reacting to unrelated page fields.
+  watch(() => selectedKeys.value.slice(), (keys, previous) => {
+    if (updatingSelectedRefs || (keys.length === previous.length && keys.every((key, index) => key === previous[index]))) return;
     replaceSelection(false, keys, true);
-  }, { deep: true, flush: "sync" });
+  }, { flush: "sync" });
 
   return {
     state: {

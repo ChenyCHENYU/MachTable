@@ -33,20 +33,15 @@ function normalizedCondition(
   if (entry == null || typeof entry !== "object") return null;
   const condition = entry as Record<string, unknown>;
   if (typeof condition.match !== "string" || !matches.has(condition.match)) return null;
-  return { match: condition.match, ...conditionValues(condition, type) };
-}
-
-function conditionValues(
-  condition: Record<string, unknown>,
-  type: "text" | "number" | "date"
-): Record<string, unknown> {
-  const value = type === "number"
-    ? normalizeFinite(condition.value, -Infinity)
-    : typeof condition.value === "string" ? condition.value : undefined;
-  const value2 = type === "number"
-    ? normalizeFinite(condition.value2, -Infinity)
-    : typeof condition.value2 === "string" ? condition.value2 : undefined;
-  return { ...(value !== undefined ? { value } : {}), ...(value2 !== undefined ? { value2 } : {}) };
+  const normalized: Record<string, unknown> = { match: condition.match };
+  for (const key of ["value", "value2"]) {
+    const value = condition[key];
+    if (type === "number") {
+      const number = normalizeFinite(value, -Infinity);
+      if (number !== undefined) normalized[key] = number;
+    } else if (typeof value === "string") normalized[key] = value;
+  }
+  return normalized;
 }
 
 function normalizedConditions(
@@ -100,9 +95,10 @@ function normalizeGroupNode(
   depth: number,
   context: AdvancedNormalizationContext
 ): AdvancedFilterGroup | null {
-  if (!Array.isArray(node.children)) return null;
+  if (depth >= MAX_DEPTH || !Array.isArray(node.children)) return null;
   const children: AdvancedFilterNode[] = [];
   for (const child of node.children) {
+    if (context.nodes >= MAX_NODES) break;
     const normalized = normalizeAdvancedNode(child, depth + 1, context);
     if (normalized) children.push(normalized);
   }

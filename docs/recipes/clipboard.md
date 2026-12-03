@@ -22,6 +22,8 @@ createGrid(host, {
 
 范围高亮为描边样式（四边 1.5px 主题色），不遮挡内容。状态栏 `rangeAggregate` 面板实时显示框选数值的 **和 / 均 / 计**。
 
+隐藏列、重排列或切换行投影后，失效选区会清除，并通过 `rangeSelectionChanged` 通知工具栏。列宽调整和普通滚动保留选区。
+
 ```ts
 api.selection.getRange();      // { row1, row2, colId1, colId2 } | null
 api.selection.clearRange();

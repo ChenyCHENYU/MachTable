@@ -1,9 +1,36 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { applyPortalTheme } from "../lib/dom";
+import { createGrid } from "../index";
 afterEach(() => document.body.replaceChildren());
 
 describe("grid-scoped portal tokens", () => {
+  it("updates an open filter on grid theme changes without remounting or affecting another grid", () => {
+    const stylesheet = document.body.appendChild(document.createElement("style"));
+    stylesheet.textContent = `.mach-root { --mach-primary: blue; } .mach-theme-dark { --mach-primary: white; }`;
+    const first = document.body.appendChild(document.createElement("div"));
+    const second = document.body.appendChild(document.createElement("div"));
+    const columns = [{ field: "name", filter: "text" as const }];
+    const api = createGrid(first, { columnDefs: columns });
+    const other = createGrid(second, { columnDefs: columns });
+    try {
+      first.querySelector<HTMLButtonElement>(".mach-filter-btn")!.click();
+      second.querySelector<HTMLButtonElement>(".mach-filter-btn")!.click();
+      const [panel, otherPanel] = document.querySelectorAll<HTMLElement>(".mach-filter-panel");
+      const input = panel.querySelector<HTMLInputElement>("input")!;
+      input.value = "draft";
+      api.updateOptions({ theme: "dark" });
+      expect(panel.style.getPropertyValue("--mach-primary")).toBe("white");
+      expect(otherPanel.style.getPropertyValue("--mach-primary")).toBe("blue");
+      expect(panel.querySelector("input")).toBe(input);
+      expect(input.value).toBe("draft");
+    } finally {
+      api.destroy();
+      other.destroy();
+    }
+    expect(document.querySelector(".mach-portal")).toBeNull();
+  });
+
   it("inherits newly introduced mach tokens without copying application variables or unrelated CSS", () => {
     const source = document.body.appendChild(document.createElement("div"));
     const portal = document.body.appendChild(document.createElement("div"));

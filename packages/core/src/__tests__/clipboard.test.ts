@@ -298,6 +298,71 @@ describe("clipboard copy/paste", () => {
 });
 
 describe("context menu", () => {
+  it.each(["destroy", "reopen"] as const)("keeps menu ownership when the item callback requests %s", (operation) => {
+    const open = () => cellAt(host, 0, "name").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    let first = true;
+    const { api, host } = createRangeGrid({
+      contextMenu: true,
+      getContextMenuItems: () => {
+        if (!first) return [{ label: "new menu", action: vi.fn() }];
+        first = false;
+        if (operation === "destroy") api.destroy();
+        else open();
+        return [{ label: "previous menu", action: vi.fn() }];
+      }
+    });
+    try {
+      open();
+      const menus = [...document.querySelectorAll(".mach-context-menu")];
+      expect(menus.map(menu => menu.textContent)).toEqual(operation === "destroy" ? [] : ["new menu"]);
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(document.querySelector(".mach-context-menu")).toBeNull();
+  });
+
+  it.each([false, true])("invalidates stale items after same-id row replacement (custom: %s)", (custom) => {
+    const action = vi.fn();
+    const { api, host } = createRangeGrid({
+      contextMenu: true,
+      suppressClipboard: true,
+      ...(custom ? { getContextMenuItems: () => [{ label: "操作", action }] } : {})
+    });
+    try {
+      let stale: HTMLButtonElement | null = null;
+      // A listener registered before opening can run before the menu's own dismissal listener.
+      api.on("modelUpdated", () => stale?.click());
+      cellAt(host, 0, "name").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      stale = document.querySelector<HTMLButtonElement>(".mach-context-menu button");
+      expect(stale).not.toBeNull();
+      api.rows.setData([{ id: "0", name: "new data", score: 1 }]);
+      expect(document.querySelector(".mach-context-menu")).toBeNull();
+      stale?.click();
+      expect(action).not.toHaveBeenCalled();
+      expect(api.rows.getById("0")?.data?.name).toBe("new data");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
+  it.each(["schema", "order", "range", "page"] as const)("closes when the %s changes", (change) => {
+    const { api, host } = createRangeGrid({ contextMenu: true, pagination: { pageSize: 2 } });
+    try {
+      cellAt(host, 0, "name").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      expect(document.querySelector(".mach-context-menu")).not.toBeNull();
+      if (change === "schema") api.columns.setDefinitions([{ field: "name" }]);
+      else if (change === "order") api.columns.move("name", 0);
+      else if (change === "range") api.selection.clearRange();
+      else api.pagination.setPage(2);
+      expect(document.querySelector(".mach-context-menu")).toBeNull();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("retains clear when the grid disables clipboard menu items", () => {
     const { api, host } = createRangeGrid({ contextMenu: true, suppressClipboard: true });
     try {
@@ -388,9 +453,12 @@ describe("column virtualization", () => {
       rowData: makeRows(3),
       rowKey: (row) => row.id
     });
-    const row0 = host.querySelector('.mach-row[data-index="0"]') as HTMLElement;
-    const hidden = Array.from(row0.querySelectorAll(".mach-cell")).filter((c) => (c as HTMLElement).style.display === "none");
-    expect(hidden.length).toBe(0);
+    const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
+    Object.defineProperty(viewport, "clientWidth", { value: 4096 });
+    api.view.refreshLayout();
+    const cells = viewport.querySelectorAll<HTMLElement>('.mach-row[data-index="0"] .mach-cell');
+    expect(cells).toHaveLength(25);
+    expect(Array.from(cells).every(cell => cell.style.display !== "none")).toBe(true);
     api.destroy();
   });
 });

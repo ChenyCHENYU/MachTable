@@ -1,5 +1,5 @@
 import type { GridCore } from "../core/gridCore";
-import type { RowNode } from "../types/row";
+import { isDataRow, type RowNode } from "../types/row";
 import type { Column } from "./column";
 
 type SelectionContext = Pick<
@@ -16,11 +16,17 @@ type SelectionContext = Pick<
 >;
 type SelectionChange = { node: RowNode<any>; selected: boolean; clearOthers?: boolean };
 
+const enum SubtreeSelection { Empty = 0, Unselected = 1, Selected = 2, Mixed = 3 }
+
 /** @internal Consumers receive selection records and facade methods only. */
 export class SelectionService {
   private selectedIds = new Set<string>();
   private anchorId: string | null = null;
   private indeterminateIds = new Set<string>();
+  private publishedData = new Map<string, unknown>();
+  private dataSelectionDirty = false;
+  private publishingSelection = false;
+  private pendingDataPublication = false;
 
   constructor(private core: SelectionContext) {}
 
@@ -34,7 +40,7 @@ export class SelectionService {
 
   isSelectable(node: RowNode<any>, policy?: Column | null): boolean {
     if (node.loading) return false;
-    if (node.isGroup || node.isDetail) return true;
+    if (!isDataRow(node)) return true;
     const column = policy === undefined ? this.findSelectableColumn() : policy;
     const check = column?.colDef.selectable;
     if (!column || !check) return true;
@@ -77,7 +83,7 @@ export class SelectionService {
     const policy = this.findSelectableColumn() ?? null;
     const changes = this.core.rowModel
       .getAllNodes()
-      .filter((node) => requested.has(node.id) && !node.isDetail && !node.isGroup && this.isSelectable(node, policy))
+      .filter((node) => requested.has(node.id) && isDataRow(node) && this.isSelectable(node, policy))
       .map((node) => ({ node, selected: true }));
     this.applySelection(changes, true);
   }
@@ -86,8 +92,9 @@ export class SelectionService {
     this.restoreSelection(this.core.gridOptions.rowSelection === "none" ? [] : this.getSelectedIds());
   }
 
-  onRowsRebuilt(preserveIds: boolean): void {
+  onRowsRebuilt(preserveIds: boolean, lazyParent?: RowNode<any>, inheritSelection = false): void {
     const model = this.core.rowModel;
+    this.dataSelectionDirty = true;
     if (!preserveIds) {
       this.selectedIds.clear();
       this.anchorId = null;
@@ -97,10 +104,44 @@ export class SelectionService {
       }
       if (this.anchorId != null && !model.getNodeById(this.anchorId)) this.anchorId = null;
     }
-    // The projection assigns row indexes after rebuilding. Keep stable-ID
-    // selection here and evaluate row eligibility on explicit selection.
-    this.recomputeTriState(null);
+    const policy = lazyParent ? this.findSelectableColumn() ?? null : null;
+    if (inheritSelection && lazyParent && this.selectedIds.has(lazyParent.id)) {
+      this.applySelectionChanges([{ node: lazyParent, selected: true }], policy);
+    }
+    this.recomputeTriState(policy);
     for (const node of model.getAllNodes()) node.selected = this.selectedIds.has(node.id);
+  }
+
+  /** Remove intent with the row, before an add in the same transaction can reuse its ID. */
+  onRowRemoved(id: string): void {
+    if (this.selectedIds.delete(id)) this.dataSelectionDirty = true;
+    if (this.anchorId === id) this.anchorId = null;
+  }
+
+  onRowDataChanged(id: string, before: unknown, after: unknown): void {
+    if (before !== after && this.selectedIds.has(id)) this.dataSelectionDirty = true;
+  }
+
+  /** Data projection is observable, but is never a new user selection intent. */
+  publishDataSelection(commit = true): void {
+    if (!commit || !this.dataSelectionDirty || this.core.api.isDestroyed()) return;
+    // A data replacement inside an observer publishes after the current event,
+    // so later observers cannot receive an older snapshot after the newer one.
+    if (this.publishingSelection) { this.pendingDataPublication = true; return; }
+    this.dataSelectionDirty = false;
+    if (this.publishedData.size === 0 && this.selectedIds.size === 0) return;
+    const change = this.dataSelectionChange();
+    this.publishSelection(change !== null, "data", change === "ids");
+  }
+
+  private dataSelectionChange(): "ids" | "data" | null {
+    if (this.publishedData.size !== this.selectedIds.size) return "ids";
+    let changed = false;
+    for (const id of this.selectedIds) {
+      if (!this.publishedData.has(id)) return "ids";
+      changed ||= this.publishedData.get(id) !== this.core.rowModel.getNodeById(id)?.data;
+    }
+    return changed ? "data" : null;
   }
 
   getGroupSelectionState(groupNode: RowNode<any>): { all: boolean; some: boolean } {
@@ -132,7 +173,7 @@ export class SelectionService {
     const changes = [];
     for (let index = start; index <= end; index++) {
       const row = this.core.rowModel.getDisplayedRow(index);
-      if (row && !row.isDetail && !row.isGroup) {
+      if (isDataRow(row)) {
         changes.push({ node: row, selected: true });
       }
     }
@@ -154,7 +195,7 @@ export class SelectionService {
     const mode = this.core.gridOptions.rowSelection;
     if (mode === "none") return;
     const candidates = filteredOnly ? this.core.rowModel.getDisplayedRows() : this.core.rowModel.getAllNodes();
-    this.applySelection(candidates.filter(node => !node.isDetail && !node.isGroup).map(node => ({ node, selected: true })));
+    this.applySelection(candidates.filter(isDataRow).map(node => ({ node, selected: true })));
   }
 
   deselectAll(): void {
@@ -172,8 +213,9 @@ export class SelectionService {
   private countSelection(rows: readonly RowNode<any>[], displayed: boolean) {
     let selectable = 0;
     let selected = 0;
+    const policy = this.findSelectableColumn() ?? null;
     for (const row of rows) {
-      if ((displayed && (row.isDetail || row.isGroup)) || !this.isSelectable(row)) continue;
+      if ((displayed && !isDataRow(row)) || !this.isSelectable(row, policy)) continue;
       selectable++;
       if (this.selectedIds.has(row.id)) selected++;
     }
@@ -202,12 +244,10 @@ export class SelectionService {
     }
   }
 
-  private changedSelectionIds(before: ReadonlySet<string>): Set<string> {
-    const changed = new Set(before);
-    for (const id of this.selectedIds) {
-      if (!changed.delete(id)) changed.add(id);
-    }
-    return changed;
+  private hasSelectionChanged(before: ReadonlySet<string>): boolean {
+    if (before.size !== this.selectedIds.size) return true;
+    for (const id of before) if (!this.selectedIds.has(id)) return true;
+    return false;
   }
 
   private synchronizeNodeSelection(previousIndeterminate: ReadonlySet<string>): number[] {
@@ -237,46 +277,55 @@ export class SelectionService {
     const prevIndeterminate = new Set(this.indeterminateIds);
 
     this.recomputeTriState(policy);
-    const changedIds = this.changedSelectionIds(before);
     const refreshIndexes = this.synchronizeNodeSelection(prevIndeterminate);
-    if (changedIds.size > 0) {
+    if (this.hasSelectionChanged(before)) {
       this.core.bodyRenderer.refreshRows(refreshIndexes);
-      this.core.headerRenderer.refreshSelectAllCheckbox();
-      const selectedNodes = this.getSelectedNodes();
-      this.core.emit("selectionChanged", {
-        selectedNodes,
-        selectedRows: this.getSelectedRows(selectedNodes)
-      });
+      this.publishSelection();
+    }
+  }
+
+  publishSelection(changed = true, source?: "data", persist = true): void {
+    this.core.headerRenderer.refreshSelectAllCheckbox();
+    if (!changed) return;
+    const selectedNodes = this.getSelectedNodes();
+    // Claim the snapshot before callbacks: reentrant data updates own their newer publication.
+    this.publishedData = new Map(selectedNodes.map(node => [node.id, node.data]));
+    const publishing = this.publishingSelection;
+    this.publishingSelection = true;
+    try {
+      this.core.emit("selectionChanged", { selectedNodes, selectedRows: this.getSelectedRows(selectedNodes), ...(source && { source }) }, persist);
+    } finally {
+      this.publishingSelection = publishing;
+      if (!publishing && this.pendingDataPublication) {
+        this.pendingDataPublication = false;
+        this.publishDataSelection();
+      }
     }
   }
 
   private recomputeTriState(policy: Column | null): void {
     this.indeterminateIds.clear();
     const model = this.core.rowModel;
-    if (this.core.gridOptions.rowSelection !== "multiple" || !model.isTree || this.selectedIds.size === 0) return;
+    if (this.core.gridOptions.rowSelection !== "multiple" || !this.core.gridOptions.autoCheckedChildren ||
+      !model.isTree || this.selectedIds.size === 0) return;
 
-    const evaluate = (id: string): { all: boolean; some: boolean } => {
+    const evaluate = (id: string): SubtreeSelection => {
       const node = policy && model.getNodeById(id);
       const selectable = !node || this.isSelectable(node, policy);
-      let all = true;
-      let some = false;
-      for (const childId of model.getChildrenIds(id)) {
-        const state = evaluate(childId);
-        all &&= state.all;
-        some ||= state.some;
-      }
+      // OR combines the selected and unselected descendants without allocating per row.
+      let state = SubtreeSelection.Empty;
+      for (const childId of model.getChildrenIds(id)) state |= evaluate(childId);
       // With no eligible descendants, the row has its own selection state.
-      if (all && !some) {
-        if (!selectable) this.selectedIds.delete(id);
-        const selected = this.selectedIds.has(id);
-        return { all: selected || !selectable, some: selected };
+      if (state === SubtreeSelection.Empty) {
+        if (!selectable) { this.selectedIds.delete(id); return SubtreeSelection.Empty; }
+        return this.selectedIds.has(id) ? SubtreeSelection.Selected : SubtreeSelection.Unselected;
       }
-      if (selectable && all) this.selectedIds.add(id);
+      if (selectable && state === SubtreeSelection.Selected) this.selectedIds.add(id);
       else {
         this.selectedIds.delete(id);
-        if (selectable && some) this.indeterminateIds.add(id);
+        if (selectable && state === SubtreeSelection.Mixed) this.indeterminateIds.add(id);
       }
-      return { all, some };
+      return state;
     };
 
     for (const root of model.getRootNodes()) evaluate(root.id);

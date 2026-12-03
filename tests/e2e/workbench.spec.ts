@@ -136,6 +136,34 @@ test("review ignores a late response after same-ID data replacement", async ({ p
   expect(await page.evaluate(() => window.workbenchFixture.api.editing.getDirtyRowIds())).toEqual(["1"]);
 });
 
+test("review locates an off-page changed field by record ID and respects active filters", async ({ page }) => {
+  await openFixture(page);
+  await page.evaluate(async () => {
+    const fixture = window.workbenchFixture;
+    fixture.api.updateOptions({ pagination: { pageSize: 10 } });
+    await fixture.seedChanges(1);
+    fixture.api.pagination.setPage(2);
+  });
+  await page.locator("#review").click();
+  const panel = page.getByRole("region", { name: "修改审阅", exact: true });
+  const locate = panel.getByRole("button", { name: "定位字段", exact: true });
+  const grid = page.locator("#grid").getByRole("grid");
+  const amount = grid.locator('.mach-row[data-index="0"] .mach-cell[data-col-id="amount"]');
+  await expect(amount).toHaveText("11");
+  await locate.click();
+  await expect(amount).toHaveText("101");
+  await expect(grid).toBeFocused();
+  await expect(grid).toHaveAttribute("aria-activedescendant", await amount.getAttribute("id") ?? "__missing__");
+  expect(await page.evaluate(() => window.workbenchFixture.api.pagination.getPage())).toBe(1);
+
+  await page.evaluate(() => window.workbenchFixture.api.filtering.setQuickText("Row 11"));
+  await locate.focus();
+  await locate.press("Enter");
+  await expect(panel).toContainText("记录未在当前视图");
+  await expect(amount).toHaveText("11");
+  await expect(locate).toBeFocused();
+});
+
 test("analysis authors formulas, pivots, switches charts and paginates the accessible data table", async ({ page }) => {
   await openFixture(page);
   await page.locator("#analysis").click();

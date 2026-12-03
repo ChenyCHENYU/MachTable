@@ -1,4 +1,4 @@
-import { computed, inject, isRef, provide, shallowRef, type InjectionKey, type Ref } from "vue";
+import { computed, inject, provide, shallowRef, unref, type App, type Component, type InjectionKey, type Ref } from "vue";
 import {
   mergeMachTableConfig,
   normalizeMachTableConfig,
@@ -15,19 +15,25 @@ export type MachTableConfigSource =
 
 const EMPTY_CONFIG = normalizeMachTableConfig();
 
-function readSource(source: MachTableConfigSource): MachTableRuntimeConfig {
-  if (typeof source === "function") return source();
-  return isRef(source) ? source.value : source;
-}
-
-export function createMachTableConfigRef(config: MachTableRuntimeConfig): Readonly<Ref<ResolvedMachTableConfig>> {
-  return shallowRef(normalizeMachTableConfig(config));
+/** Registration and scoped defaults share the same configuration owner. */
+export function registerGlobalMachTable(
+  app: App,
+  component: Component,
+  options?: MachTableRuntimeConfig
+): void {
+  const existing = app.component("MachTable");
+  if (existing && existing !== component) {
+    throw new Error('[MachTable] "MachTable" already in use.');
+  }
+  // A rejected registration must leave the host application's config intact.
+  app.provide(MACH_TABLE_CONFIG_KEY, shallowRef(normalizeMachTableConfig(options)));
+  if (!existing) app.component("MachTable", component);
 }
 
 /** Provides route/layout-scoped defaults, presets and diagnostics reactively. */
 export function provideMachTableConfig(source: MachTableConfigSource): Readonly<Ref<ResolvedMachTableConfig>> {
   const parent = useMachTableConfig();
-  const resolved = computed(() => mergeMachTableConfig(parent.value, readSource(source)));
+  const resolved = computed(() => mergeMachTableConfig(parent.value, typeof source === "function" ? source() : unref(source)));
   provide(MACH_TABLE_CONFIG_KEY, resolved);
   return resolved;
 }

@@ -43,26 +43,26 @@ onMounted(loadReport);
 import { shallowRef } from "vue";
 import type { ColDef } from "@agile-team/mach-table-vue";
 import { useMachTableQuery } from "@agile-team/mach-table-vue/workflows";
-import { getReportPageApi, type ReportPage, type ReportRow } from "@/api/report";
+import { getReportPageApi, type ReportRow } from "@/api/report";
 
 const columns = shallowRef<ColDef<ReportRow>[]>([]);
-const table = useMachTableQuery({
+const { bindings } = useMachTableQuery({
   query,
   rowKey: "id",
   request: getReportPageApi,
-  onSuccess: result => { columns.value = (result as ReportPage).columns; }
+  onSuccess: ({ columns: nextColumns }) => { columns.value = nextColumns; }
 });
-// <MachTable v-bind="table.bindings.value" :column-defs="columns" />
+// <MachTable v-bind="bindings" :column-defs="columns" />
 ```
 
-这里的类型恢复对应项目接口已验证的 `ReportPage`，不替代运行时校验。元数据必须在 `request` 返回前校验，不要在 `onSuccess` 中才处理坏结构。只有最新有效响应会进入 `onSuccess`；在同一个同步回调中替换列，Vue 会将列和行一起交给表格。旧请求晚到、取消及末页补查的中间结果都不会改变表头。不要在 `request` 等待后直接写列状态，也不要在 `onSuccess` 中再次等待异步请求。
+`onSuccess` 从 `getReportPageApi` 的返回值推断完整类型。项目在 `request` 返回前校验列元数据，只在 `onSuccess` 中同步应用已接收的列。Vue 会将列和行一起交给表格，包含列变化但返回零行的情况。旧请求晚到、取消及末页补查的中间结果都不会改变表头。
 
-字典晚到时由项目订阅字典并调用 `api.view.refreshCells()`，普通 `valueFormatter` 重新读取标签即可。无需重新请求业务数据、替换列、按单元格发请求或把字典实例传进表格。需要更新下拉选项时，由项目更新普通 `cellEditorParams.options` / `filterOptions` 配置，并在替换编辑配置前处理已有草稿。
+字典晚到时由项目订阅字典并调用 `api.view.refreshCells()`，普通 `valueFormatter` 重新读取标签即可。更新下拉选项时，由项目更新编辑器的 `cellEditorParams.options` 或集合筛选器的 `filterParams.values`。替换编辑器配置前先提交或放弃已有草稿。
 
 ## Schema 结构
 
 ```ts
-import { buildColDefsFromSchema } from "@agile-team/mach-table";
+import { buildColDefsFromSchema, createGrid } from "@agile-team/mach-table";
 import type { GridSchema } from "@agile-team/mach-table";
 
 const schema: GridSchema = {
@@ -86,6 +86,8 @@ const api = createGrid(host, {
 
 ## 字段类型自动映射
 
+启用字段筛选时，按下面的类型推导筛选器。表格默认配置也可以选择一个明确的筛选器。
+
 | `type` | 生成行为 |
 | --- | --- |
 | `"string"`（默认） | 文本过滤器 |
@@ -103,10 +105,14 @@ const api = createGrid(host, {
 | `type` | `string \| number \| date \| select \| boolean` | 字段类型 |
 | `width` / `minWidth` / `maxWidth` / `flex` | `number` | 列宽 |
 | `pinned` | `"left" \| "right"` | 固定列 |
-| `editable` / `sortable` / `filterable` / `resizable` / `hidden` | `boolean` | 开关（sortable/resizable 默认 true） |
+| `sortable` / `resizable` | `boolean` | 省略时沿用表格的列默认值 |
+| `filterable` | `boolean` | `false` 关闭筛选，`true` 使用字段类型对应的筛选器，省略时沿用列的筛选策略 |
+| `editable` / `hidden` | `boolean` | 显式开启编辑或隐藏字段，默认可见且只读 |
 | `options` | `{ label, value }[]` | select 字典 |
 | `format` | `"date" \| "datetime"` | date 展示格式 |
 | `cellClass` | `string \| string[]` | 附加类名 |
+
+列默认值来自应用配置、场景和单表 `defaultColDef`。当字段省略 `filterable` 时，默认 `filter: false` 会关闭筛选，`filter: true` 按字段类型推导，`filter: "text"` 等具体配置则选定对应的筛选器。`list` 因此保留按类型筛选，`detail` 保留纯文字表头。直接调用 `createGrid()` 且未设置筛选策略时，Schema 列仍沿用按类型筛选的默认行为。交互式调宽还需要表格级的 `enableColumnResize`。
 
 ## groups 与字段去重
 
@@ -117,15 +123,20 @@ const api = createGrid(host, {
 Schema 覆盖通用映射；特殊列用**注册名**表达，整份列配置可存 JSON：
 
 ```ts
+import { buildColDefsFromSchema, isColDefGroup } from "@agile-team/mach-table";
+
 // 专用配置文件集中维护代码侧能力
 const components = {
   cellRenderers: { statusBadge: (p) => renderStatusBadge(p.value) },
   cellEditors: { "ep-select": epSelectEditor() }
 };
 
-// Schema 的字段级扩展：构建后追加
-const defs = buildColDefsFromSchema(schema);
-defs[2].cellRenderer = "statusBadge";   // 或在 fields 元数据中约定 renderer: "statusBadge" 后映射
+// 根据稳定字段名追加注册的 renderer
+const defs = buildColDefsFromSchema(schema).map(column =>
+  !isColDefGroup(column) && column.field === "status"
+    ? { ...column, cellRenderer: "statusBadge" }
+    : column
+);
 ```
 
 把 `components` 放进 `defineMachTableConfig({ components })` 可供全应用复用；也可以只传给当前表格。Schema 只保存稳定注册名，不保存函数。

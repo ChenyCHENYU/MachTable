@@ -1,5 +1,7 @@
 # 行选择
 
+切换主从表的数据范围时，可调用 `api.view.resetInteraction()` 清除勾选和单元格选区，并回到首行、首页。列宽、列顺序、筛选和排序继续保留。
+
 ## 基础：多选
 
 ```ts
@@ -22,12 +24,30 @@ createGrid(host, {
 
 | 操作 | 行为 |
 | --- | --- |
-| 点击行 / 复选框 | 单选该行 |
+| 点击行 | 选中当前行并清除其他已选行 |
+| 点击复选框 | 切换当前行勾选状态 |
 | Ctrl(Win) / Cmd(Mac) + 点击 | 加选/减选 |
 | Shift + 点击 | 从锚点行到当前行范围选 |
 | 表头复选框 | 全选当前过滤结果（半选态表示部分选中） |
 | 空格键 | 选中焦点行 |
 | Ctrl/Cmd + A | 全选 |
+
+## 点行联动详情，勾选批量操作
+
+主从表用 `rowClicked` 切换明细，用 `selectOnRowClick: false` 保留独立的批量勾选。
+
+```ts
+createGrid(host, {
+  rowData,
+  rowKey: "id",
+  columnDefs: [selectionColumn(), { field: "name", headerName: "名称" }],
+  rowSelection: "multiple",
+  selectOnRowClick: false,
+  onRowClicked: ({ rowNode }) => openDetail(rowNode.data)
+});
+```
+
+Vue 使用 `:select-on-row-click="false"` 和 `@row-clicked`。按住 Shift、Ctrl 或 Cmd 点击普通单元格也只触发行点击，不改变已选行。复选框、键盘选择和 `api.selection` 继续按原规则工作。单元格焦点跟随点击，页面可自行保存当前明细行。
 
 ## 单选（radio 形态）
 
@@ -56,12 +76,13 @@ rowSelection: "single"
 api.selection.getRows();                     // 数据数组（含被过滤隐藏的选中行）
 api.selection.getNodes();                      // 行节点
 api.selection.getIds();                        // id 数组（无限模式未加载行也在内）
-api.selection.getVisibleRows();                   // 仅当前过滤可见的选中行
+api.selection.getVisibleRows();              // 当前展示页内的选中行
 
 api.selection.setById("r5");                    // 选中（默认清除其他）
 api.selection.setById("r6", true, false);       // 选中且不清除其他
 api.selection.setRows([rowA, rowB]);              // 按数据引用批量选中
-api.selection.selectAll(true);                         // 全选过滤结果
+api.selection.selectAll(true);               // 选中当前展示页的行
+api.selection.selectAll(false);              // 选中已加载的行，包括筛选隐藏的行
 api.selection.clear();
 ```
 
@@ -73,7 +94,7 @@ api.selection.clear();
 | --- | --- |
 | 过滤隐藏选中行 | 选中保留（`api.selection.getRows()` 仍返回） |
 | 排序 | 选中跟随数据行 |
-| `rows.setData` 全量替换 | 有稳定 `rowKey`：按 id 保留选中；无：清空 |
+| `rows.setData` 全量替换 | 有稳定 `rowKey` 时保留仍存在的选中 ID，并返回替换后的数据；无稳定键时清空 |
 | `api.rows.transact({ remove })` | 选中随行删除 |
 | 无限滚动翻块 / reload | 按 id 跨块保留 |
 
@@ -95,6 +116,22 @@ onSelectionChanged: (e) => {
 }
 ```
 
+数据替换或事务改变选中结果时，事件携带 `source: "data"`。工具栏使用最新的 `selectedRows`。仅响应用户或程序主动勾选的逻辑可以跳过这类数据通知。Vue 和 React 的 `useMachTableController` 已同步提供 `selectedRows` 和 `selectedCount`，远程查询沿用其跨页选择规则。
+
+## Vue 响应式勾选结果
+
+本地表格要用勾选结果更新按钮、计数或合计时，在现有 `useMachTable()` 上开启订阅。设置稳定的 `row-key`，数据刷新后会保留仍存在的勾选项，并读取对应的最新记录。
+
+```ts
+import { computed } from "vue";
+import { useMachTable } from "@agile-team/mach-table-vue";
+
+const table = useMachTable<Order>({ selection: true });
+const selectedCount = computed(() => table.selectedRows.value.length);
+```
+
+模板沿用 `<MachTable :ref="table.ref" row-key="id" row-selection="multiple" />`，列中使用 `selectionColumn()` 显示复选框。通过 `table.api.value?.selection` 修改勾选。默认的 `useMachTable()` 保持按需读取，服务端跨页勾选使用[查询工作流](/recipes/remote-query)。
+
 ## 常见问题
 
 **Q：为什么 `rowSelection: "multiple"` 后没有复选框？**
@@ -102,6 +139,3 @@ onSelectionChanged: (e) => {
 
 **Q：跨页（无限模式）全选了 50 行，表头为什么是半选？**
 表头全选态以服务端总行数为分母；已加载行全选时呈半选。用 `api.selection.getIds()` 获取完整选中集合。
-
-**Q：不想让点击行选中，只要复选框？**
-暂不支持分离（可监听 `rowClicked` 忽略）；该行为与 AG Grid 一致。

@@ -1,15 +1,9 @@
-import { csvEscape, sanitizeFormulaCell } from "./csv";
+import { buildDelimited } from "./csv";
 
-/** Clipboard cells intentionally follow JavaScript text coercion after an explicit serializer. */
-export function clipboardText(value: any): string { return value == null ? "" : String(value); }
-
-function escapeCell(value: any, protectFormulas: boolean): string {
-  // TSV uses the same quoting rules as CSV, with its own tab delimiter.
-  return csvEscape(protectFormulas ? sanitizeFormulaCell(value) : value, "\t");
-}
+export { clipboardText } from "./csv";
 
 export function toTsv(rows: any[][], protectFormulas = true): string {
-  return rows.map((row) => row.map((value) => escapeCell(value, protectFormulas)).join("\t")).join("\n");
+  return buildDelimited(rows, "\t", "\n", protectFormulas);
 }
 
 export function parseTsv(text: string): string[][] {
@@ -25,9 +19,7 @@ export function parseDelimited(text: string, separator: string): string[][] {
   let row: string[] = [];
   let cell = "";
   let inQuotes = false;
-  let i = 0;
-
-  while (i < text.length) {
+  for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"' && (inQuotes || cell === "")) {
       if (inQuotes && text[i + 1] === '"') {
@@ -50,7 +42,6 @@ export function parseDelimited(text: string, separator: string): string[][] {
     } else {
       cell += ch;
     }
-    i++;
   }
 
   if (cell !== "" || row.length > 0) {

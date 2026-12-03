@@ -148,8 +148,8 @@ export function bindServerSideGrid<T>(api: GridApi<Row<T>>, store: ServerSideSto
   api.updateOptions({ rowKey: row => row.key, rowSelection: "multiple", manualFiltering: true, manualSorting: true, pagination: false });
   const cleanups = [store.subscribe(sync), api.on("sortChanged", changeQuery), api.on("filterChanged", changeQuery),
     api.on("dirtyStateChanged", applyPending), api.on("cellEditingStopped", applyPending), api.on("rowEditingStopped", applyPending),
-    api.on("selectionChanged", () => {
-      if (syncing || disposed || store.getSnapshot().revision !== revision) return;
+    api.on("selectionChanged", (event) => {
+      if (event.source === "data" || syncing || disposed || store.getSnapshot().revision !== revision) return;
       const selected = new Set(api.selection.getIds());
       const changes = store.getSnapshot().rows.filter(row => selected.has(row.key) !== (store.getSelection(row) === "selected"));
       for (const row of changes) store.select(row, selected.has(row.key));

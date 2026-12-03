@@ -9,6 +9,7 @@ import {
   selectionColumn
 } from "../index";
 import type { GridApi, ColDef, ColDefGroup } from "../index";
+import { normalizeMachTableConfig, resolveMachTableGridOptions } from "../lib/configuration";
 
 interface Row {
   id: string;
@@ -57,6 +58,55 @@ describe("buildColDefsFromSchema", () => {
     expect(id.cellEditor).toBe("select");
     expect(id.cellEditorParams?.options).toEqual([{ label: "一", value: "1" }]);
     expect(id.valueFormatter?.({ value: "1" } as any)).toBe("一");
+  });
+
+  it.each(["list", "detail"])("inherits the %s scene while keeping explicit field overrides", (preset) => {
+    const schema = buildColDefsFromSchema({ fields: [
+      { field: "score", type: "number" },
+      { field: "disabled", type: "number", filterable: false, sortable: false, resizable: false },
+      { field: "enabled", type: "date", filterable: true, sortable: true, resizable: true }
+    ] });
+    const host = createHost();
+    const { options } = resolveMachTableGridOptions(normalizeMachTableConfig(), preset, {
+      // Explicitly enable the grid-wide switch so the assertions distinguish column policies.
+      enableColumnResize: true,
+      columnDefs: schema.map((column) => ({ ...column }))
+    });
+    const api = createGrid(host, options);
+    const header = (id: string) => host.querySelector<HTMLElement>(`.mach-header-cell[data-col-id="${id}"]`)!;
+    const list = preset === "list";
+    try {
+      expect(header("score").querySelector(".mach-filter-btn") !== null).toBe(list);
+      expect(header("score").querySelector(".mach-header-resize") !== null).toBe(list);
+      header("score").click();
+      expect(api.sorting.getModel()).toEqual(list ? [{ colId: "score", direction: "asc" }] : []);
+      expect(header("disabled").querySelector(".mach-filter-btn, .mach-header-resize")).toBeNull();
+      expect(header("enabled").querySelector(".mach-header-resize")).not.toBeNull();
+      header("enabled").querySelector<HTMLButtonElement>(".mach-filter-btn")!.click();
+      expect(document.querySelector<HTMLInputElement>(".mach-filter-panel .mach-filter-input")?.type).toBe("date");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
+  it.each([
+    [undefined, "number"],
+    [true, "number"],
+    ["text", "text"]
+  ] as const)("resolves %s filtering policy to a %s filter", (filter, expected) => {
+    const host = createHost();
+    const api = createGrid(host, {
+      defaultColDef: { filter },
+      columnDefs: buildColDefsFromSchema({ fields: [{ field: "score", type: "number" }] })
+    });
+    try {
+      host.querySelector<HTMLButtonElement>('.mach-header-cell[data-col-id="score"] .mach-filter-btn')!.click();
+      expect(document.querySelector<HTMLInputElement>(".mach-filter-panel .mach-filter-input")?.type).toBe(expected);
+    } finally {
+      api.destroy();
+      host.remove();
+    }
   });
 
   it("builds grouped headers from schema groups", () => {
@@ -390,6 +440,35 @@ describe("column state persistence", () => {
     const radio = host.querySelector(".mach-row-checkbox");
     expect(radio?.getAttribute("type")).toBe("radio");
     api.destroy();
+  });
+
+  it("does not change checked rows when using row clicks to navigate", () => {
+    const host = createHost();
+    const onRowClicked = vi.fn();
+    const api = createGrid<Row>(host, {
+      columnDefs: [selectionColumn(), { field: "name" }],
+      rowData: makeRows(3),
+      rowKey: "id",
+      rowSelection: "multiple",
+      selectOnRowClick: false,
+      onRowClicked
+    });
+
+    try {
+      const cell = host.querySelector<HTMLElement>('.mach-row[data-id="2"] [data-col-id="name"]')!;
+      api.selection.setById("0");
+      host.querySelector<HTMLInputElement>('.mach-row[data-id="1"] .mach-row-checkbox')!.click();
+      cell.click();
+      expect(onRowClicked).toHaveBeenCalledWith(expect.objectContaining({ rowNode: expect.objectContaining({ id: "2" }) }));
+      expect(api.selection.getIds()).toEqual(["0", "1"]);
+
+      api.updateOptions({ selectOnRowClick: undefined });
+      cell.click();
+      expect(api.selection.getIds()).toEqual(["2"]);
+    } finally {
+      api.destroy();
+      host.remove();
+    }
   });
 
   it.each(["single", "none"] as const)("enforces %s through selection APIs and restoration", (mode) => {

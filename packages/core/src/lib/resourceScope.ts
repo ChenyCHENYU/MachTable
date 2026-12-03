@@ -7,17 +7,14 @@ export class ResourceScope {
   constructor(private onError: (error: unknown) => void) {}
 
   add(cleanup: () => void): () => void {
-    let active = true;
     const release = () => {
-      if (!active) return;
-      active = false;
-      this.cleanups.delete(release);
+      if (!this.cleanups.delete(release)) return;
       try { cleanup(); } catch (error) {
         try { this.onError(error); } catch { /* error observers cannot block remaining owners */ }
       }
     };
+    this.cleanups.add(release);
     if (this.disposed) release();
-    else this.cleanups.add(release);
     return release;
   }
 
@@ -29,8 +26,7 @@ export class ResourceScope {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    const cleanups = [...this.cleanups].reverse();
-    this.cleanups.clear();
-    for (const cleanup of cleanups) cleanup();
+    // Each release removes itself before running consumer code, including reentrant releases.
+    for (const cleanup of [...this.cleanups].reverse()) cleanup();
   }
 }

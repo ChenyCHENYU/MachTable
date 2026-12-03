@@ -213,7 +213,7 @@ export function resolveMachTableGridOptions<TData>(
     options,
     explain(key) {
       const declared = layers
-        .filter((layer) => hasOwnOption(layer.options, key))
+        .filter((layer) => hasOwnOption(layer.options, key) && (layer.options as Record<string, unknown>)[key] !== undefined)
         .map((layer) => ({ name: layer.name, value: (layer.options as Record<string, unknown>)[key] }));
       const last = declared[declared.length - 1];
       return {

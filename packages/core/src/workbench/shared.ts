@@ -44,10 +44,11 @@ export function select(
 }
 
 /** Rebuilt controls keep keyboard position; if an edge button is disabled, use its next peer. */
-export function focusControl(host: HTMLElement, label: string): void {
+export function focusControl(host: HTMLElement, label: string, fallback?: HTMLElement): void {
   const controls = [...host.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>("button,select,input")]
     .filter((control) => !control.disabled);
-  const target = controls.find((control) => control.getAttribute("aria-label") === label || control.textContent === label) ?? controls[0];
+  const target = controls.find(control => control.getAttribute("aria-label") === label ||
+    (!fallback && control.textContent === label)) ?? fallback ?? controls[0];
   target?.focus();
 }
 

@@ -1,3 +1,5 @@
+import { clamp } from "../lib/dom";
+
 export interface GridPoint {
   row: number;
   colIdx: number;
@@ -18,6 +20,20 @@ export class RangeSelectionModel {
   private rangeValueCache: NormalizedRange | null | false = false;
   private cacheRowCount = -1;
   private cacheColCount = -1;
+  private projectionColumns: readonly { id: string }[] | null = null;
+  private projectionRowRevision = -1;
+
+  /** Compare identities only when a projection changes, never on ordinary scrolling. */
+  syncProjection(rowRevision: number, columns: readonly { id: string }[]): boolean {
+    const previousColumns = this.projectionColumns;
+    const previousRevision = this.projectionRowRevision;
+    this.projectionColumns = columns;
+    this.projectionRowRevision = rowRevision;
+    if (!this.hasAnchor() || previousColumns == null) return false;
+    return rowRevision !== previousRevision || previousColumns !== columns && (
+      previousColumns.length !== columns.length || previousColumns.some((column, index) => column.id !== columns[index].id)
+    );
+  }
 
   getAnchor(): GridPoint | null {
     return this.rangeAnchorCell;
@@ -74,12 +90,13 @@ export class RangeSelectionModel {
       this.rangeValueCache = null;
       return null;
     }
-    this.rangeValueCache = {
-      r1: Math.max(0, Math.min(this.rangeAnchorCell.row, this.rangeEndCell.row, rowCount - 1)),
-      r2: Math.max(0, Math.min(Math.max(this.rangeAnchorCell.row, this.rangeEndCell.row), rowCount - 1)),
-      c1: Math.max(0, Math.min(this.rangeAnchorCell.colIdx, this.rangeEndCell.colIdx, colCount - 1)),
-      c2: Math.max(0, Math.min(Math.max(this.rangeAnchorCell.colIdx, this.rangeEndCell.colIdx), colCount - 1))
+    const anchor = this.rangeAnchorCell;
+    const end = this.rangeEndCell;
+    const firstRow = clamp(anchor.row, 0, rowCount - 1), lastRow = clamp(end.row, 0, rowCount - 1);
+    const firstCol = clamp(anchor.colIdx, 0, colCount - 1), lastCol = clamp(end.colIdx, 0, colCount - 1);
+    return this.rangeValueCache = {
+      r1: Math.min(firstRow, lastRow), r2: Math.max(firstRow, lastRow),
+      c1: Math.min(firstCol, lastCol), c2: Math.max(firstCol, lastCol)
     };
-    return this.rangeValueCache;
   }
 }

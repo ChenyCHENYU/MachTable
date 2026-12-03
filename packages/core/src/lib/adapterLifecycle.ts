@@ -1,4 +1,5 @@
 import type { GridApi } from "../types/api";
+import type { RowNode } from "../types/row";
 import { closeGridSelect } from "./selectControl";
 import type { RowDragDriver, RowDragDriverFactory } from "./rowDragDriver";
 
@@ -10,6 +11,7 @@ interface AdapterLifecycle {
   readCell(rowId: string, colId: string): string;
   writeInput(cells: readonly GridInputCell[]): void;
   canReplaceData(): boolean;
+  clientRowIndex?(node: RowNode<any>): number;
   rowDrag?: { factory: RowDragDriverFactory; original: RowDragDriverFactory; policy: unknown; activeInteraction?: RowDragDriver };
 }
 type AdapterApi = GridApi<any> & { [key]?: AdapterLifecycle };
@@ -42,6 +44,11 @@ export function writeGridInput(api: GridApi<any>, cells: readonly GridInputCell[
 
 export function canReplaceGridData(api: GridApi<any>): boolean {
   return !api.isDestroyed() && ((api as AdapterApi)[key]?.canReplaceData() ?? false);
+}
+
+/** The client projection includes structural rows that public data iteration skips. */
+export function getClientRowIndex(api: GridApi<any>, node: RowNode<any>): number {
+  return (api as AdapterApi)[key]?.clientRowIndex?.(node) ?? -1;
 }
 
 export function getGridRowDragFactory(api: GridApi): RowDragDriverFactory | undefined {

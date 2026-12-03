@@ -46,25 +46,19 @@ const HOST_PROPS = {
   className: "gridClassName", ariaLabel: "gridAriaLabel",
   ariaLabelledBy: "gridAriaLabelledBy", ariaDescribedBy: "gridAriaDescribedBy"
 } as const;
-const HOST_PROP_ENTRIES = Object.entries(HOST_PROPS);
-const ADAPTER_OPTION_KEYS = GRID_OPTION_KEYS.filter(key => !(key in HOST_PROPS));
+// Resolve host aliases once; prop declarations and option updates share this mapping.
+const OPTION_PROPS = GRID_OPTION_KEYS.map(key => [key, HOST_PROPS[key as keyof typeof HOST_PROPS] ?? key] as const);
 
 const PROP_TYPES: Readonly<Record<string, unknown>> = {
   boolean: Boolean, number: Number, array: Array, function: Function,
   "boolean-object": [Boolean, Object], "object-function": [Object, Function], object: Object, string: String
 };
 const runtimeProps: Record<string, { type?: any; default: undefined }> = {};
-for (const key of ADAPTER_OPTION_KEYS) {
-  runtimeProps[key] = { type: PROP_TYPES[GRID_OPTION_META[key].kind], default: undefined };
+for (const [key, prop] of OPTION_PROPS) {
+  runtimeProps[prop] = { type: PROP_TYPES[GRID_OPTION_META[key].kind], default: undefined };
 }
-for (const key of ["className", ...Object.values(HOST_PROPS)]) {
-  runtimeProps[key] = { type: String, default: undefined };
-}
+runtimeProps.className = { type: String, default: undefined };
 runtimeProps.preset = { type: [String, Array, Boolean], default: undefined };
-
-function handlerNameOf(eventType: string): string {
-  return "on" + eventType.charAt(0).toUpperCase() + eventType.slice(1);
-}
 
 const MachTableImpl = defineComponent({
   name: "MachTable",
@@ -88,12 +82,9 @@ const MachTableImpl = defineComponent({
 
     const collectOptions = (): GridOptions<any> => {
       const explicit: Record<string, unknown> = {};
-      for (const key of ADAPTER_OPTION_KEYS) {
-        const value = props[key];
+      for (const [key, prop] of OPTION_PROPS) {
+        const value = props[prop];
         if (value !== undefined) explicit[key] = value;
-      }
-      for (const [key, prop] of HOST_PROP_ENTRIES) {
-        if (props[prop] !== undefined) explicit[key] = props[prop];
       }
       const resolution = resolveMachTableGridOptions(
         config.value,
@@ -132,7 +123,7 @@ const MachTableImpl = defineComponent({
       // latest resolution while the core receives one stable mount snapshot.
       const options = { ...collectOptions() } as Record<string, unknown>;
       for (const type of EVENT_TYPES) {
-        const handlerName = handlerNameOf(type);
+        const handlerName = "on" + type.charAt(0).toUpperCase() + type.slice(1);
         options[handlerName] = (event: unknown) => {
           const defaultHandler = (lastResolution?.options as Record<string, unknown> | undefined)?.[handlerName];
           try {

@@ -1,6 +1,6 @@
 import { createApp, defineComponent, effectScope, h, nextTick, shallowRef } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GridApi, GridBatchSaveResult, SaveChangesHandler } from "@agile-team/mach-table";
+import type { GridApi, GridBatchSaveResult, SaveChangesHandler, SelectionChangedEvent } from "@agile-team/mach-table";
 import { useMachTable, type UseMachTableReturn } from "../useMachTable";
 import { useMachTableEditing, type UseMachTableEditingReturn } from "../useMachTableEditing";
 import { useMachTableQuery, type MachTablePageResult } from "../useMachTableQuery";
@@ -31,6 +31,55 @@ const saveHandler: SaveChangesHandler = async () => undefined;
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("Vue workflow instance ownership", () => {
+  it("keeps bare useMachTable free of selection listeners and opt-in return fields", async () => {
+    const api = editingApi(Promise.resolve(emptyResult));
+    Object.assign(api, { whenReady: () => Promise.resolve(api) });
+    const scope = effectScope(), table = scope.run(() => useMachTable())!;
+    table.ref.value = { getApi: () => api } as any;
+    await nextTick();
+    expect(table.api.value).toBe(api);
+    expect(api.on).not.toHaveBeenCalled();
+    expect(Object.keys(table).sort()).toEqual(["api", "ready", "ref"]);
+    scope.stop();
+  });
+
+  it("releases opt-in selection owners and ignores their captured late events after API replacement and disposal", async () => {
+    type Row = { id: string; status: string };
+    function source(row: Row) {
+      let callback!: (event: SelectionChangedEvent<Row>) => void;
+      const release = vi.fn();
+      const api = {
+        isDestroyed: () => false,
+        whenReady: () => Promise.resolve(api),
+        selection: { getRows: () => [row], getIds: () => [row.id] },
+        on: vi.fn((_event: string, listener: typeof callback) => { callback = listener; return release; })
+      } as unknown as GridApi<Row>;
+      const emitLate = (status: string) => {
+        const data = { id: row.id, status };
+        callback({ api, type: "selectionChanged", source: "data", selectedRows: [data],
+          selectedNodes: [{ id: row.id, data, rowIndex: 0, selected: true }] });
+      };
+      return { api, release, emitLate };
+    }
+    const first = source({ id: "same", status: "old API" }), second = source({ id: "same", status: "new API" });
+    const scope = effectScope(), table = scope.run(() => useMachTable<Row>({ selection: true }))!;
+    table.ref.value = { getApi: () => first.api } as any; await nextTick();
+    expect(table.selectedRows.value[0].status).toBe("old API");
+    table.ref.value = { getApi: () => second.api } as any; await nextTick();
+    expect(first.release).toHaveBeenCalledOnce();
+    expect(table.selectedRows.value[0].status).toBe("new API");
+    first.emitLate("stale old event");
+    expect(table.selectedRows.value[0].status).toBe("new API");
+    second.emitLate("current event");
+    expect(table.selectedRows.value[0].status).toBe("current event");
+    scope.stop();
+    const stopped = table.selectedRows.value;
+    second.emitLate("late disposed event"); await nextTick();
+    expect(table.selectedRows.value).toBe(stopped);
+    expect(first.release).toHaveBeenCalledOnce();
+    expect(second.release).toHaveBeenCalledOnce();
+  });
+
   it.each(["resolve", "reject"] as const)("releases controller listeners before an initial request stops its scope and ignores a late %s", async (outcome) => {
     const pending = deferred<MachTablePageResult<{ id: string }>>();
     const scope = effectScope();
@@ -65,10 +114,10 @@ describe("Vue workflow instance ownership", () => {
   it("keeps local selection synchronized and releases its listener on scope disposal", async () => {
     const first = { id: "first" }, second = { id: "second" };
     let rows = [first];
-    let syncSelection!: () => void;
+    let syncSelection!: (event: SelectionChangedEvent<{ id: string }>) => void;
     const releaseSelection = vi.fn();
     const api = editingApi(Promise.resolve(emptyResult));
-    Object.assign(api, { selection: { getRows: () => rows } });
+    Object.assign(api, { selection: { getRows: () => rows, getIds: () => rows.map(row => row.id) } });
     api.on = vi.fn((event, callback) => {
       if (event === "selectionChanged") {
         syncSelection = callback;
@@ -82,7 +131,8 @@ describe("Vue workflow instance ownership", () => {
     await nextTick();
     expect(controller.selectedRows.value).toEqual([first]);
     rows = [second];
-    syncSelection();
+    syncSelection({ api, type: "selectionChanged", selectedRows: rows,
+      selectedNodes: [{ id: second.id, data: second, rowIndex: 1, selected: true }] });
     expect(controller.selectedRows.value).toEqual([second]);
     expect(controller.selectedCount.value).toBe(1);
     scope.stop();

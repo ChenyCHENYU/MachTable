@@ -23,6 +23,19 @@ afterEach(() => {
 });
 
 describe("0.24 API contract", () => {
+  it("keeps explicitly configured heights across density changes and can restore preset heights", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const api = createGrid(host, { size: "compact", rowHeight: 27, headerHeight: 32 });
+    api.updateOptions({ size: "large", rowHeight: -10, headerHeight: 0 });
+    expect(api.getOption("rowHeight")).toBe(27);
+    expect(api.getOption("headerHeight")).toBe(32);
+    api.updateOptions({ rowHeight: undefined, headerHeight: undefined });
+    expect(api.getOption("rowHeight")).toBe(27);
+    expect(api.getOption("headerHeight")).toBe(32);
+    api.destroy();
+    host.remove();
+  });
   it("keeps domain facades stable, lazy and responsibility-focused", () => {
     const api = createGrid<Row>(host(), {
       columnDefs: [{ field: "name", filter: "text" }, { field: "amount" }],

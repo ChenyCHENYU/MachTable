@@ -1,16 +1,27 @@
 import type { GridCore } from "../core/gridCore";
 import type { GridSize, OverlayContent, OverlayTemplate, ResolvedGridOptions, ThemeMode } from "../types/options";
 import type { PaneType } from "../services/columnModel";
-import { el } from "../lib/dom";
+import { el, syncPortalThemes } from "../lib/dom";
 
 const SIZE_CLASSES: GridSize[] = ["compact", "normal", "large"];
+const SHORT_FRAME = "mach-short";
+const MIN_FRAME_HEIGHT = 120;
 export const PANES = ["left", "center", "right"] as const;
 type SkeletonContext = Pick<GridCore<any>, "gridOptions" | "relayout" | "reportError" | "isDisposed">;
 type OverlayContext = Pick<GridCore<any>,
   "gridOptions" | "skeleton" | "buildDefaultLoadingState" | "buildDefaultEmptyState" | "buildDefaultErrorState"
 >;
+type OverlayType = "loading" | "noRows" | "error";
+type OverlayValue = Exclude<OverlayContent, { el: HTMLElement }>;
 
-export function showGridOverlay(core: OverlayContext, type: "loading" | "noRows" | "error" | null): void {
+interface OverlayState {
+  type: OverlayType;
+  content: OverlayTemplate;
+  allowUnsafeHtml: boolean;
+  cleanup?: () => void;
+}
+
+export function showGridOverlay(core: OverlayContext, type: OverlayType | null): void {
   const options = core.gridOptions;
   let content: OverlayTemplate;
   if (type === "loading") content = options.overlayLoadingTemplate || core.buildDefaultLoadingState();
@@ -41,15 +52,13 @@ export class GridSkeleton {
   private overlayContent!: HTMLElement;
   private infiniteLoadingEl!: HTMLElement;
   private infiniteLoadingText!: HTMLElement;
-  private currentOverlay: "loading" | "noRows" | "error" | null = null;
-  private currentOverlayContent: OverlayTemplate | null = null;
-  private currentOverlayAllowsHtml = false;
-  private overlayCleanup: (() => void) | null = null;
+  private currentOverlay?: OverlayState;
   private customClassTokens: string[] = [];
   private resizeObserver: ResizeObserver | null = null;
   private resizeRaf = 0;
   private observedWidth = -1;
   private observedHeight = -1;
+  private pendingHostHeight?: number;
   private headerDepth = 1;
 
   constructor(private core: SkeletonContext) {}
@@ -139,19 +148,44 @@ export class GridSkeleton {
 
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver((entries) => {
-        const rect = entries[entries.length - 1]?.contentRect;
-        if (!rect) return;
-        const width = Math.round(rect.width);
-        const height = Math.round(rect.height);
-        if (width === this.observedWidth && height === this.observedHeight) return;
-        this.observedWidth = width;
-        this.observedHeight = height;
-        this.scheduleLayout();
+        for (const { target, contentRect } of entries) {
+          if (target === container) {
+            const height = contentRect.height;
+            if (height < MIN_FRAME_HEIGHT || this.pendingHostHeight !== undefined || this.root.classList.contains(SHORT_FRAME)) {
+              this.pendingHostHeight = height;
+              this.scheduleLayout();
+            }
+            continue;
+          }
+          const width = Math.round(contentRect.width);
+          const height = Math.round(contentRect.height);
+          if (width === this.observedWidth && height === this.observedHeight) continue;
+          this.observedWidth = width;
+          this.observedHeight = height;
+          this.scheduleLayout();
+        }
       });
       this.resizeObserver.observe(this.root);
+      if (options.domLayout === "normal") this.resizeObserver.observe(container);
     }
 
     this.applyTheme(options.theme);
+  }
+
+  private fitShortFrame(container: HTMLElement, height: number): void {
+    const classes = this.root.classList;
+    if (height <= 0 || height >= MIN_FRAME_HEIGHT) {
+      classes.remove(SHORT_FRAME);
+      return;
+    }
+    if (classes.contains(SHORT_FRAME)) {
+      // Recheck a previously constrained frame. A heightless host grows when
+      // the fallback is restored, so it must no longer use the compact floor.
+      const before = container.clientHeight;
+      classes.remove(SHORT_FRAME);
+      if (container.clientHeight !== before) return;
+    }
+    classes.add(SHORT_FRAME);
   }
 
   /** WebKit can omit loadingdone for local faces; ready still resolves for each loading cycle. */
@@ -163,7 +197,13 @@ export class GridSkeleton {
     if (this.resizeRaf || this.core.isDisposed()) return;
     this.resizeRaf = requestAnimationFrame(() => {
       this.resizeRaf = 0;
-      this.core.relayout();
+      const height = this.pendingHostHeight;
+      const host = this.root.parentElement;
+      this.pendingHostHeight = undefined;
+      // Finish ResizeObserver delivery before applying changes that can resize its host.
+      if (height !== undefined && host) this.fitShortFrame(host, height);
+      // Retain the bounded window and its editor when the whole grid is hidden.
+      if (this.observedWidth || this.observedHeight) this.core.relayout("viewport");
     });
   };
 
@@ -246,6 +286,7 @@ export class GridSkeleton {
     for (const s of SIZE_CLASSES) {
       this.root.classList.toggle(`mach-size--${s}`, s === size);
     }
+    syncPortalThemes(this.root);
   }
 
   private themeUnsub: (() => void) | null = null;
@@ -254,25 +295,21 @@ export class GridSkeleton {
     if (!this.root) return;
     this.themeUnsub?.();
     this.themeUnsub = null;
-    const dark = theme === "dark" || (theme === "auto" && this.systemPrefersDark());
-    this.root.classList.toggle("mach-theme-dark", dark);
-
-    if (theme === "auto" && typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      const mq = window.matchMedia("(prefers-color-scheme: dark)");
-      const handler = () => this.root.classList.toggle("mach-theme-dark", mq.matches);
+    const mq = theme === "auto" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
+    const apply = () => {
+      this.root.classList.toggle("mach-theme-dark", theme === "dark" || mq?.matches === true);
+      syncPortalThemes(this.root);
+    };
+    apply();
+    if (mq) {
       if (typeof mq.addEventListener === "function") {
-        mq.addEventListener("change", handler);
-        this.themeUnsub = () => mq.removeEventListener("change", handler);
+        mq.addEventListener("change", apply);
+        this.themeUnsub = () => mq.removeEventListener("change", apply);
       } else if (typeof mq.addListener === "function") {
-        mq.addListener(handler);
-        this.themeUnsub = () => mq.removeListener(handler);
+        mq.addListener(apply);
+        this.themeUnsub = () => mq.removeListener(apply);
       }
     }
-  }
-
-  private systemPrefersDark(): boolean {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
 
   setStriped(on: boolean): void {
@@ -285,6 +322,14 @@ export class GridSkeleton {
 
   applyDomLayout(layout: import("../types/options").DomLayoutMode): void {
     this.root.classList.toggle("mach-dom-layout--auto-height", layout === "autoHeight");
+    const host = this.root.parentElement;
+    if (!host) return;
+    if (layout === "normal") this.resizeObserver?.observe(host);
+    else {
+      this.resizeObserver?.unobserve?.(host);
+      this.pendingHostHeight = undefined;
+      this.root.classList.remove(SHORT_FRAME);
+    }
   }
 
   setCustomClass(className: string | null | undefined): void {
@@ -295,11 +340,18 @@ export class GridSkeleton {
       this.root.classList.add(token);
       this.customClassTokens.push(token);
     }
+    syncPortalThemes(this.root);
   }
 
-  private resolveOverlayContent(content: OverlayTemplate): OverlayContent {
+  private resolveOverlayContent(overlay: OverlayState): OverlayValue {
     try {
-      return typeof content === "function" ? content() : content;
+      const { content } = overlay;
+      const resolved = typeof content === "function" ? content() : content;
+      if (resolved && typeof resolved === "object" && "el" in resolved) {
+        overlay.cleanup = resolved.destroy;
+        return resolved.el;
+      }
+      return resolved;
     } catch (error) {
       this.core.reportError(error, "overlayTemplate");
       return "";
@@ -307,17 +359,12 @@ export class GridSkeleton {
   }
 
   private renderOverlayContent(
-    type: "loading" | "noRows" | "error",
-    resolved: OverlayContent,
+    type: OverlayType,
+    resolved: OverlayValue,
     allowUnsafeHtml: boolean
   ): void {
-    if (typeof resolved === "object" && resolved != null && "el" in resolved) {
-      this.overlayContent.appendChild(resolved.el);
-      this.overlayCleanup = resolved.destroy ?? null;
-      return;
-    }
     if (resolved instanceof HTMLElement) {
-      this.overlayContent.appendChild(resolved);
+      this.overlayContent.replaceChildren(resolved);
       return;
     }
     if (resolved) {
@@ -325,40 +372,44 @@ export class GridSkeleton {
       else this.overlayContent.textContent = resolved;
       return;
     }
-    if (type !== "loading") return;
+    if (type !== "loading") {
+      this.overlayContent.replaceChildren();
+      return;
+    }
     const spinner = el("div", "mach-spinner");
     spinner.setAttribute("aria-label", "loading");
-    this.overlayContent.appendChild(spinner);
+    this.overlayContent.replaceChildren(spinner);
   }
 
-  showOverlay(type: "loading" | "noRows" | "error", content: OverlayTemplate, allowUnsafeHtml = false): void {
-    if (
-      this.currentOverlay === type &&
-      this.currentOverlayContent === content &&
-      this.currentOverlayAllowsHtml === allowUnsafeHtml
-    ) return;
-    this.currentOverlay = type;
-    this.currentOverlayContent = content;
-    this.currentOverlayAllowsHtml = allowUnsafeHtml;
-    this.cleanupOverlayContent();
-    this.overlayContent.replaceChildren();
-    this.renderOverlayContent(type, this.resolveOverlayContent(content), allowUnsafeHtml);
+  showOverlay(type: OverlayType, content: OverlayTemplate, allowUnsafeHtml = false): void {
+    const previous = this.currentOverlay;
+    if (this.core.isDisposed() || (previous?.type === type && previous.content === content &&
+      previous.allowUnsafeHtml === allowUnsafeHtml)) return;
+    const next: OverlayState = this.currentOverlay = { type, content, allowUnsafeHtml };
+    // Cleanup and template callbacks can synchronously replace the active overlay.
+    this.cleanupOverlayContent(previous?.cleanup);
+    if (this.currentOverlay !== next) return;
+    const resolved = this.resolveOverlayContent(next);
+    if (this.currentOverlay !== next) {
+      this.cleanupOverlayContent(next.cleanup);
+      return;
+    }
     this.overlayWrapper.style.display = "";
     this.root.classList.add("mach-has-overlay");
     this.overlayWrapper.setAttribute("role", type === "error" ? "alert" : "status");
     this.root.setAttribute("aria-busy", type === "loading" ? "true" : "false");
+    this.renderOverlayContent(type, resolved, allowUnsafeHtml);
   }
 
   hideOverlay(): void {
-    if (!this.currentOverlay) return;
-    this.currentOverlay = null;
-    this.currentOverlayContent = null;
-    this.currentOverlayAllowsHtml = false;
+    const previous = this.currentOverlay;
+    if (!previous) return;
+    this.currentOverlay = undefined;
     this.overlayWrapper.style.display = "none";
     this.root.classList.remove("mach-has-overlay");
-    this.cleanupOverlayContent();
-    this.overlayContent.replaceChildren();
     this.root.setAttribute("aria-busy", "false");
+    this.cleanupOverlayContent(previous.cleanup);
+    if (!this.currentOverlay) this.overlayContent.replaceChildren();
   }
 
   setInfiniteLoading(active: boolean, text: string): void {
@@ -369,7 +420,7 @@ export class GridSkeleton {
       this.root.setAttribute("aria-busy", "true");
     } else {
       this.infiniteLoadingEl.style.display = "none";
-      if (this.currentOverlay !== "loading") this.root.setAttribute("aria-busy", "false");
+      if (this.currentOverlay?.type !== "loading") this.root.setAttribute("aria-busy", "false");
     }
   }
 
@@ -381,14 +432,14 @@ export class GridSkeleton {
     this.resizeObserver = null;
     if (this.resizeRaf) cancelAnimationFrame(this.resizeRaf);
     this.resizeRaf = 0;
-    this.cleanupOverlayContent();
+    const cleanup = this.currentOverlay?.cleanup;
+    this.currentOverlay = undefined;
+    this.cleanupOverlayContent(cleanup);
     this.root?.remove();
   }
 
-  private cleanupOverlayContent(): void {
-    if (!this.overlayCleanup) return;
-    const cleanup = this.overlayCleanup;
-    this.overlayCleanup = null;
+  private cleanupOverlayContent(cleanup?: () => void): void {
+    if (!cleanup) return;
     try {
       cleanup();
     } catch (error) {

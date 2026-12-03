@@ -44,3 +44,10 @@ export function copyOptions<TSource extends object, K extends keyof TSource>(
   }
   return copied;
 }
+
+/** Resolve array-valued options while preserving caller ownership and per-grid defaults. */
+export function optionArray<T>(value: T[] | null | undefined): T[];
+export function optionArray<T>(value: readonly T[] | null | undefined): readonly T[];
+export function optionArray<T>(value: readonly T[] | null | undefined): readonly T[] {
+  return Array.isArray(value) ? value : [];
+}

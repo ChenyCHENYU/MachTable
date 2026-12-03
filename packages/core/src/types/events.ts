@@ -108,6 +108,8 @@ export interface SelectionChangedEvent<TData = any> extends GridEventBase<TData>
   type: "selectionChanged";
   selectedNodes: RowNode<TData>[];
   selectedRows: TData[];
+  /** Data replacement/removal refreshed the selection snapshot, without a new selection intent. */
+  source?: "data";
 }
 
 export interface SortChangedEvent<TData = any> extends GridEventBase<TData> {
@@ -247,6 +249,8 @@ export interface RowDragEndEvent<TData = any> extends GridEventBase<TData> {
 
 export interface PaginationChangedEvent<TData = any> extends GridEventBase<TData> {
   type: "paginationChanged";
+  /** Applying options publishes state without requesting a page. */
+  source?: "options";
   page: number;
   pageSize: number;
   pageCount: number;

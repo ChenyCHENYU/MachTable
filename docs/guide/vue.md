@@ -181,6 +181,8 @@ function undo() {
 - `api`：挂载后的响应式领域 API，卸载后自动置空。
 - `ready`：首个布局帧和 `gridReady` 完成后为 `true`。
 
+工具栏需要实时读取本地勾选结果时，传入 `useMachTable<Order>({ selection: true })`，即可获得只读的 `selectedRows`。如果只在按钮点击时取值，直接调用 `table.api.value?.selection.getRows()`。详见[响应式勾选结果](/recipes/selection#vue-响应式勾选结果)。
+
 ## 原生 slots
 
 列通过 `colId`（未配置时为 `field`）匹配 `#cell-*`、`#header-*` 与 `#editor-*`。还支持通用 `#cell/#header/#editor`、`#loading/#empty/#error/#detail/#actions`。

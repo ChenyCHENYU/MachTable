@@ -30,104 +30,66 @@ export type GridOptionKey = Exclude<keyof GridOptions<any>, EventOptionKey>;
  * The mapped `satisfies` type intentionally makes adding a GridOptions field a
  * compile error until its adapter/update behavior is declared here.
  */
-export const GRID_OPTION_KINDS = {
-  columnDefs: "array",
-  rowData: "array",
-  defaultColDef: "object",
-  columnTypes: "object",
-  rowKey: "unknown",
-  rowHeight: "number",
-  headerHeight: "number",
-  rowBuffer: "number",
-  columnLayout: "string",
-  enableColumnResize: "boolean",
-  domLayout: "string",
-  maxBodyHeight: "number",
-  rowSelection: "string",
-  multiSort: "boolean",
-  size: "string",
-  stripedRows: "boolean",
-  rowStyleRules: "array",
-  showCellBorders: "boolean",
-  theme: "string",
-  quickFilterText: "string",
-  advancedFilterModel: "object",
-  masterDetail: "boolean",
-  detailRowHeight: "number",
-  detailRowRenderer: "function",
-  isRowExpandable: "function",
-  detailToggleColumn: "boolean",
-  columnMenu: "boolean",
-  aggFuncs: "object",
-  components: "object",
-  actionPolicy: "object",
-  features: "array",
-  initialState: "object",
-  persistence: "boolean-object",
-  locale: "object",
-  editType: "string",
-  editableIndicator: "string",
-  rowEditValidator: "function",
-  singleClickEdit: "boolean",
-  manualSorting: "boolean",
-  manualFiltering: "boolean",
-  showSummary: "boolean",
-  summaryMethod: "function",
-  treeData: "boolean",
-  childrenKey: "string",
-  isTreeRowExpandable: "function",
-  loadTreeChildren: "function",
-  autoCheckedChildren: "boolean",
-  defaultExpandAll: "boolean",
-  rowNumber: "boolean",
-  indexOffset: "number",
-  applyRowDrag: "boolean",
-  rowDragPolicy: "object",
-  undoStackSize: "number",
-  asyncTransactionWaitMillis: "number",
-  getRowHeight: "function",
-  pinnedTopRowData: "array",
-  pinnedBottomRowData: "array",
-  pagination: "boolean-object",
-  watermark: "boolean-object",
-  suppressWarnings: "boolean",
-  enableRangeSelection: "boolean",
-  suppressClipboard: "boolean",
-  contextMenu: "boolean",
-  getContextMenuItems: "function",
-  tooltipComponent: "function",
-  tooltipShowDelay: "number",
-  flashCells: "boolean",
-  fillHandle: "boolean",
-  statusBar: "boolean-object",
-  datasource: "object",
-  datasourceMode: "string",
-  blockSize: "number",
-  infiniteBufferRows: "number",
-  maxBlocksInCache: "number",
-  datasourceMaxConcurrentRequests: "number",
-  blockPrefetch: "number",
-  datasourceRowCount: "number",
-  dataProcessor: "object-function",
-  dataProcessorMinRows: "number",
-  datasourceRetryCount: "number",
-  datasourceRetryDelay: "number",
-  datasourceRetryJitter: "number",
-  suppressCellFocus: "boolean",
-  suppressRowHoverHighlight: "boolean",
-  suppressNoRowsOverlay: "boolean",
-  suppressHeaderFocus: "boolean",
-  ariaLabel: "string",
-  ariaLabelledBy: "string",
-  ariaDescribedBy: "string",
-  loading: "boolean",
-  error: "unknown",
-  overlayNoRowsTemplate: "unknown",
-  overlayLoadingTemplate: "unknown",
-  overlayErrorTemplate: "unknown",
-  allowUnsafeOverlayHtml: "boolean",
-  className: "string",
-} as const satisfies { [K in GridOptionKey]: GridOptionValueKind };
+const OPTION_KEYS_BY_KIND = {
+  "array": [
+    "columnDefs", "rowData", "rowStyleRules", "features", "pinnedTopRowData",
+    "pinnedBottomRowData"
+  ],
+  "object": [
+    "defaultColDef", "columnTypes", "advancedFilterModel", "aggFuncs", "components",
+    "actionPolicy", "initialState", "locale", "rowDragPolicy", "datasource", "headerTooltips"
+  ],
+  "unknown": [
+    "rowKey", "error", "overlayNoRowsTemplate", "overlayLoadingTemplate",
+    "overlayErrorTemplate"
+  ],
+  "number": [
+    "rowHeight", "headerHeight", "rowBuffer", "maxBodyHeight", "detailRowHeight",
+    "indexOffset", "undoStackSize", "asyncTransactionWaitMillis", "tooltipShowDelay",
+    "blockSize", "infiniteBufferRows", "maxBlocksInCache", "datasourceMaxConcurrentRequests",
+    "blockPrefetch", "datasourceRowCount", "dataProcessorMinRows", "datasourceRetryCount",
+    "datasourceRetryDelay", "datasourceRetryJitter"
+  ],
+  "string": [
+    "columnLayout", "domLayout", "rowSelection", "size", "theme", "quickFilterText",
+    "editType", "editableIndicator", "childrenKey", "datasourceMode", "ariaLabel",
+    "ariaLabelledBy", "ariaDescribedBy", "className"
+  ],
+  "boolean": [
+    "enableColumnResize", "selectOnRowClick", "multiSort", "stripedRows", "showCellBorders",
+    "masterDetail", "detailToggleColumn", "columnMenu", "singleClickEdit", "manualSorting",
+    "manualFiltering", "showSummary", "treeData", "autoCheckedChildren", "defaultExpandAll",
+    "rowNumber", "applyRowDrag", "suppressWarnings", "enableRangeSelection",
+    "suppressClipboard", "contextMenu", "flashCells", "fillHandle", "suppressCellFocus",
+    "suppressRowHoverHighlight", "suppressNoRowsOverlay", "suppressHeaderFocus", "loading",
+    "allowUnsafeOverlayHtml"
+  ],
+  "function": [
+    "detailRowRenderer", "isRowExpandable", "rowEditValidator", "summaryMethod",
+    "isTreeRowExpandable", "loadTreeChildren", "getRowHeight", "getContextMenuItems",
+    "tooltipComponent"
+  ],
+  "boolean-object": [
+    "persistence", "pagination", "watermark", "statusBar"
+  ],
+  "object-function": [
+    "dataProcessor"
+  ]
+} as const satisfies Record<GridOptionValueKind, readonly GridOptionKey[]>;
+
+type OptionKinds = {
+  readonly [Kind in GridOptionValueKind as (typeof OPTION_KEYS_BY_KIND)[Kind][number]]: Kind;
+};
+
+function indexOptionKinds(): OptionKinds {
+  const result: Record<string, GridOptionValueKind> = {};
+  for (const [kind, keys] of Object.entries(OPTION_KEYS_BY_KIND)) {
+    for (const key of keys) result[key] = kind as GridOptionValueKind;
+  }
+  return result as OptionKinds;
+}
+
+export const GRID_OPTION_KINDS = /* @__PURE__ */ indexOptionKinds() satisfies Record<GridOptionKey, GridOptionValueKind>;
 
 type UpdateMode<K extends GridOptionKey> = K extends "columnDefs" | "rowData" ? K
   : K extends "quickFilterText" ? "quickFilter" : "options";

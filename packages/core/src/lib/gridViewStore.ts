@@ -1,5 +1,6 @@
 import type { GridApi } from "../types/api";
-import type { GridStateStorage } from "./gridStateStore";
+import type { GridState } from "../types/state";
+import { currentStorage, storageBytes, type GridStateStorage } from "./gridStateStore";
 import type {
   GridViewManager,
   GridViewState,
@@ -22,15 +23,6 @@ interface StoredViews {
   views: SavedGridView[];
 }
 
-function currentStorage(): GridStateStorage | null {
-  try { return typeof localStorage === "undefined" ? null : localStorage; }
-  catch { return null; }
-}
-
-function storageBytes(value: string): number {
-  return typeof TextEncoder === "undefined" ? value.length * 2 : new TextEncoder().encode(value).byteLength;
-}
-
 function safeId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const id = value.trim();
@@ -48,10 +40,12 @@ export function normalizeGridViewState(input: unknown): GridViewState | null {
     filterModel: source.filterModel,
     advancedFilterModel: source.advancedFilterModel,
     quickFilterText: source.quickFilterText,
-    pagination: { enabled: true, page: 1, pageSize: source.pageSize },
-    selectedRowIds: [], expandedRowIds: [], expandedGroupIds: []
+    pagination: { pageSize: source.pageSize }
   });
-  if (!state) return null;
+  return state ? toGridViewState(state) : null;
+}
+
+function toGridViewState(state: GridState): GridViewState {
   return {
     version: 1,
     columns: state.columns,
@@ -75,17 +69,17 @@ export function normalizeSavedGridView(input: unknown): SavedGridView | null {
   return { schemaVersion: 1, id, name, createdAt, updatedAt, state };
 }
 
+function normalizeSavedViews(views: readonly unknown[]): SavedGridView[] {
+  const result: SavedGridView[] = [];
+  for (const view of views) {
+    const normalized = normalizeSavedGridView(view);
+    if (normalized) result.push(normalized);
+  }
+  return result;
+}
+
 export function captureGridViewState<TData>(api: GridApi<TData>): GridViewState {
-  const state = api.state.get();
-  return {
-    version: 1,
-    columns: state.columns,
-    sortModel: state.sortModel,
-    filterModel: state.filterModel,
-    advancedFilterModel: state.advancedFilterModel,
-    quickFilterText: state.quickFilterText,
-    pageSize: state.pagination.pageSize
-  };
+  return toGridViewState(api.state.get());
 }
 
 export function applyGridViewState<TData>(
@@ -124,10 +118,7 @@ export function createLocalGridViewStore(options: LocalGridViewStoreOptions = {}
     if (!raw || storageBytes(raw) > maxBytes) return [];
     const parsed = JSON.parse(raw) as Partial<StoredViews>;
     if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.views)) return [];
-    return parsed.views.flatMap((view) => {
-      const normalized = normalizeSavedGridView(view);
-      return normalized ? [normalized] : [];
-    }).slice(0, maxViews);
+    return normalizeSavedViews(parsed.views).slice(0, maxViews);
   };
   const write = (scope: string, views: SavedGridView[]): void => {
     const payload = JSON.stringify({ schemaVersion: 1, savedAt: Date.now(), views } satisfies StoredViews);
@@ -172,13 +163,8 @@ export function createGridViewManager<TData>(
     throw new TypeError("[MachTable] Grid view scope must contain between 1 and 512 characters.");
   }
   const store = options.store ?? createLocalGridViewStore();
-  const list = async (): Promise<SavedGridView[]> => {
-    const views = await store.list(scope);
-    return views.flatMap((view) => {
-      const normalized = normalizeSavedGridView(view);
-      return normalized ? [normalized] : [];
-    }).sort((left, right) => right.updatedAt - left.updatedAt);
-  };
+  const list = async (): Promise<SavedGridView[]> =>
+    normalizeSavedViews(await store.list(scope)).sort((left, right) => right.updatedAt - left.updatedAt);
   return {
     list,
     async save(name, requestedId) {

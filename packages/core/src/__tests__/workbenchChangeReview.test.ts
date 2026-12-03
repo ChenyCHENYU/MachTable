@@ -30,6 +30,40 @@ function flush(): Promise<void> { return new Promise((resolve) => setTimeout(res
 afterEach(() => { cleanups.splice(0).forEach((cleanup) => cleanup()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 describe("change review workbench", () => {
+  it("locates a changed record on a different client page by identity", async () => {
+    const { api, core, host } = setup();
+    api.updateOptions({ pagination: { pageSize: 1 } });
+    core.pasteText("10", 0, 0);
+    await flush();
+    api.pagination.setPage(2);
+    const picked: Array<string | undefined> = [];
+    api.view.getRoot()!.addEventListener("mousedown", event => {
+      picked.push((event.target as HTMLElement).closest<HTMLElement>(".mach-row")?.dataset.id);
+    });
+    click(host, "定位字段");
+    expect(api.pagination.getPage()).toBe(1);
+    expect(api.rows.getAt(0)?.id).toBe("1");
+    expect(picked).toEqual(["1"]);
+  });
+
+  it.each(["while changing page", "while scrolling", "after filtering"])("does not target an unavailable record %s", async (when) => {
+    const { api, core, host } = setup();
+    api.updateOptions({ pagination: { pageSize: 1 } });
+    core.pasteText("10", 0, 0);
+    await flush();
+    if (when === "while changing page") {
+      api.pagination.setPage(2);
+      api.on("paginationChanged", () => { if (api.pagination.getPage() === 1) api.pagination.setPage(2); });
+    } else if (when === "after filtering") api.filtering.setQuickText("2");
+    else vi.spyOn(core.bodyRenderer, "scrollToIndex").mockImplementationOnce(() => api.pagination.setPage(2));
+    const pick = vi.fn();
+    api.view.getRoot()!.addEventListener("mousedown", pick);
+    click(host, "定位字段");
+    expect(api.rows.getAt(0)?.id).toBe("2");
+    expect(pick).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("记录未在当前视图");
+  });
+
   it("shows original/new field values and supports row/all rollback", async () => {
     const { core, api, host } = setup();
     core.pasteText("10\n20", 0, 0);

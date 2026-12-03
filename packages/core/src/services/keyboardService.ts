@@ -62,18 +62,14 @@ export class KeyboardService {
     let i = start;
     let row = rowIndex;
 
-    for (let guard = 0; guard < (cols.length + 1) * (rowCount + 1); guard++) {
+    // Each wrap moves to another row in the same direction, until the grid ends.
+    while (row >= 0 && row < rowCount) {
       i += dir;
-      if (i >= cols.length) {
-        if (row >= rowCount - 1) return null;
-        i = 0;
-        row = this.skipDetailRows(row + 1, 1);
-      } else if (i < 0) {
-        if (row <= 0) return null;
-        i = cols.length - 1;
-        row = this.skipDetailRows(row - 1, -1);
+      if (i < 0 || i >= cols.length) {
+        i = dir > 0 ? 0 : cols.length - 1;
+        row = this.skipDetailRows(row + dir, dir);
+        if (row < 0 || row >= rowCount) break;
       }
-      if (row < 0 || row >= rowCount) return null;
       const node = this.core.rowModel.getDisplayedRow(row);
       if (node && !node.isDetail && this.core.editingService.isEditable(node, cols[i])) {
         return { rowIndex: row, column: cols[i] };

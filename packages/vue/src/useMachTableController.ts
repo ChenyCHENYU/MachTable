@@ -1,19 +1,21 @@
-import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
+import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import { resolveSource } from "./source";
-import { createMachTableCommands, type GridOptions, type MachTableCommands } from "@agile-team/mach-table";
+import { createMachTableCommands, createMachTablePreset, type GridOptions, type MachTableCommands } from "@agile-team/mach-table";
 import type { MachTableVueProps } from "./MachTable";
-import { useMachTable, type UseMachTableReturn } from "./useMachTable";
+import { useLocalSelection, useMachTable, type UseMachTableReturn } from "./useMachTable";
 import { useMachTableEditing, type UseMachTableEditingOptions, type UseMachTableEditingReturn } from "./useMachTableEditing";
-import { useMachTableQuery, type UseMachTableQueryOptions, type UseMachTableQueryReturn } from "./useMachTableQuery";
+import { useMachTableQuery, type MachTablePageResult, type UseMachTableQueryOptions, type UseMachTableQueryReturn } from "./useMachTableQuery";
 
 export type MachTableBindingSource<T> = T | Readonly<{ value: T }> | (() => T);
 export type MachTableEditMode = "none" | "cell" | "row";
 
-export interface UseMachTableControllerOptions<TData, TQuery = Record<string, unknown>> {
+export interface UseMachTableControllerOptions<
+  TData, TQuery = Record<string, unknown>, TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
+> {
   /** Stable table props. Dynamic state below is bridged into `bindings` automatically. */
   config?: MachTableVueProps<TData>;
   /** Omit for local rowData; provide for a complete remote table workflow. */
-  query?: UseMachTableQueryOptions<TData, TQuery>;
+  query?: UseMachTableQueryOptions<TData, TQuery, TResult>;
   editing?: UseMachTableEditingOptions<TData>;
   initialSearch?: string;
   loading?: MachTableBindingSource<boolean>;
@@ -38,9 +40,28 @@ export interface UseMachTableControllerReturn<TData> {
   reload(): Promise<void>;
 }
 
+function useControllerQuery<TData, TQuery, TResult extends MachTablePageResult<TData>>(
+  { query, config }: UseMachTableControllerOptions<TData, TQuery, TResult>,
+  quickFilterText: Ref<string | null>
+): UseMachTableQueryReturn<TData> | null {
+  if (!query) return null;
+  const pagination = typeof config?.pagination === "object" ? config.pagination : undefined;
+  return useMachTableQuery<TData, TQuery, TResult>({
+    ...query,
+    quickFilterText,
+    pageSize: query.pageSize ?? pagination?.pageSize,
+    pageSizeOptions: query.pageSizeOptions ?? pagination?.pageSizeOptions,
+    showTotal: query.showTotal ?? pagination?.showTotal,
+    showPageSizeSelector: query.showPageSizeSelector ?? pagination?.showPageSizeSelector,
+    showPageJump: query.showPageJump ?? pagination?.showPageJump
+  });
+}
+
 /** One cohesive controller for API readiness, query, selection, editing and toolbar commands. */
-export function useMachTableController<TData, TQuery = Record<string, unknown>>(
-  options: UseMachTableControllerOptions<TData, TQuery> = {}
+export function useMachTableController<
+  TData, TQuery = Record<string, unknown>, TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
+>(
+  options: UseMachTableControllerOptions<TData, TQuery, TResult> = {}
 ): UseMachTableControllerReturn<TData> {
   const table = useMachTable<TData>();
   const initialSearch = options.initialSearch ?? options.config?.quickFilterText ?? "";
@@ -50,15 +71,6 @@ export function useMachTableController<TData, TQuery = Record<string, unknown>>(
     set: (value: string) => { quickFilterText.value = value.trim() ? value : null; }
   });
   const editing = useMachTableEditing(table, options.editing);
-  const localSelectedRows = shallowRef<TData[]>([]);
-
-  const syncSelection = (): void => {
-    localSelectedRows.value = table.api.value?.selection.getRows() ?? [];
-  };
-  if (!options.query) watch(table.api, (api, _previous, onCleanup) => {
-    if (api && !api.isDestroyed()) onCleanup(api.on("selectionChanged", syncSelection));
-    syncSelection();
-  }, { immediate: true });
 
   const reload = async (): Promise<void> => {
     if (query) await query.reload();
@@ -71,10 +83,9 @@ export function useMachTableController<TData, TQuery = Record<string, unknown>>(
   const commands = createMachTableCommands<TData>({ getApi: () => table.api.value, reload });
   if (options.query) commands.search = (text) => { search.value = text ?? ""; };
   const bindings = computed<MachTableVueProps<TData>>(() => {
-    const value: MachTableVueProps<TData> = {
-      ...options.config,
-      ...(query?.bindings.value ?? { quickFilterText: quickFilterText.value })
-    };
+    const value: MachTableVueProps<TData> = query
+      ? createMachTablePreset(options.config ?? {}, query.bindings.value)
+      : { ...options.config, quickFilterText: quickFilterText.value };
     const loading = resolveSource(options.loading);
     const theme = resolveSource(options.theme);
     const editMode = resolveSource(options.editMode);
@@ -102,9 +113,8 @@ export function useMachTableController<TData, TQuery = Record<string, unknown>>(
   if (!options.query) watch(quickFilterText, (value) => commands.search(value));
 
   // 先归属所有监听资源，再启动可能同步销毁作用域的首次远程请求。
-  const query = options.query
-    ? useMachTableQuery({ ...options.query, quickFilterText })
-    : null;
-  const selectedRows = query?.selectedRows ?? localSelectedRows;
+  const query = useControllerQuery(options, quickFilterText);
+  // Remote queries always return their own snapshot, even after synchronous scope disposal.
+  const selectedRows = query?.selectedRows ?? useLocalSelection(table.api);
   return { table, query, editing, bindings, search, selectedRows, selectedCount, busy, error, commands, reload };
 }

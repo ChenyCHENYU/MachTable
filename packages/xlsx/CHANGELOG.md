@@ -1,5 +1,75 @@
 # @agile-team/mach-table-xlsx
 
+## 0.42.12
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.12
+
+## 0.42.11
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.11
+
+## 0.42.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.10
+
+## 0.42.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.9
+
+## 0.42.8
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.8
+
+## 0.42.7
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.7
+
+## 0.42.6
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.6
+
+## 0.42.5
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.5
+
+## 0.42.4
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.4
+
+## 0.42.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.3
+
 ## 0.42.2
 
 ### Patch Changes
