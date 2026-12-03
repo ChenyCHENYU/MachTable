@@ -1,5 +1,6 @@
 import { defineAsyncComponent, type App, type Component } from "vue";
-import { registerGlobalMachTable, type MachTablePluginOptions } from "./globalRegistration";
+import { registerGlobalMachTable } from "./defaults";
+import type { MachTablePluginOptions } from "./globalRegistration";
 
 /**
  * Starts loading the Vue adapter ahead of first render. The browser and bundler

@@ -23,6 +23,10 @@ export class SelectionService {
   private selectedIds = new Set<string>();
   private anchorId: string | null = null;
   private indeterminateIds = new Set<string>();
+  private publishedData = new Map<string, unknown>();
+  private dataSelectionDirty = false;
+  private publishingSelection = false;
+  private pendingDataPublication = false;
 
   constructor(private core: SelectionContext) {}
 
@@ -88,9 +92,9 @@ export class SelectionService {
     this.restoreSelection(this.core.gridOptions.rowSelection === "none" ? [] : this.getSelectedIds());
   }
 
-  onRowsRebuilt(preserveIds: boolean, lazyParent?: RowNode<any>, inheritSelection = false): boolean {
+  onRowsRebuilt(preserveIds: boolean, lazyParent?: RowNode<any>, inheritSelection = false): void {
     const model = this.core.rowModel;
-    const before = lazyParent && new Set(this.selectedIds);
+    this.dataSelectionDirty = true;
     if (!preserveIds) {
       this.selectedIds.clear();
       this.anchorId = null;
@@ -106,7 +110,38 @@ export class SelectionService {
     }
     this.recomputeTriState(policy);
     for (const node of model.getAllNodes()) node.selected = this.selectedIds.has(node.id);
-    return !!before && this.hasSelectionChanged(before);
+  }
+
+  /** Remove intent with the row, before an add in the same transaction can reuse its ID. */
+  onRowRemoved(id: string): void {
+    if (this.selectedIds.delete(id)) this.dataSelectionDirty = true;
+    if (this.anchorId === id) this.anchorId = null;
+  }
+
+  onRowDataChanged(id: string, before: unknown, after: unknown): void {
+    if (before !== after && this.selectedIds.has(id)) this.dataSelectionDirty = true;
+  }
+
+  /** Data projection is observable, but is never a new user selection intent. */
+  publishDataSelection(commit = true): void {
+    if (!commit || !this.dataSelectionDirty || this.core.api.isDestroyed()) return;
+    // A data replacement inside an observer publishes after the current event,
+    // so later observers cannot receive an older snapshot after the newer one.
+    if (this.publishingSelection) { this.pendingDataPublication = true; return; }
+    this.dataSelectionDirty = false;
+    if (this.publishedData.size === 0 && this.selectedIds.size === 0) return;
+    const change = this.dataSelectionChange();
+    this.publishSelection(change !== null, "data", change === "ids");
+  }
+
+  private dataSelectionChange(): "ids" | "data" | null {
+    if (this.publishedData.size !== this.selectedIds.size) return "ids";
+    let changed = false;
+    for (const id of this.selectedIds) {
+      if (!this.publishedData.has(id)) return "ids";
+      changed ||= this.publishedData.get(id) !== this.core.rowModel.getNodeById(id)?.data;
+    }
+    return changed ? "data" : null;
   }
 
   getGroupSelectionState(groupNode: RowNode<any>): { all: boolean; some: boolean } {
@@ -249,11 +284,23 @@ export class SelectionService {
     }
   }
 
-  publishSelection(changed = true): void {
+  publishSelection(changed = true, source?: "data", persist = true): void {
     this.core.headerRenderer.refreshSelectAllCheckbox();
     if (!changed) return;
     const selectedNodes = this.getSelectedNodes();
-    this.core.emit("selectionChanged", { selectedNodes, selectedRows: this.getSelectedRows(selectedNodes) });
+    // Claim the snapshot before callbacks: reentrant data updates own their newer publication.
+    this.publishedData = new Map(selectedNodes.map(node => [node.id, node.data]));
+    const publishing = this.publishingSelection;
+    this.publishingSelection = true;
+    try {
+      this.core.emit("selectionChanged", { selectedNodes, selectedRows: this.getSelectedRows(selectedNodes), ...(source && { source }) }, persist);
+    } finally {
+      this.publishingSelection = publishing;
+      if (!publishing && this.pendingDataPublication) {
+        this.pendingDataPublication = false;
+        this.publishDataSelection();
+      }
+    }
   }
 
   private recomputeTriState(policy: Column | null): void {

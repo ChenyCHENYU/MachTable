@@ -20,6 +20,20 @@ export class RangeSelectionModel {
   private rangeValueCache: NormalizedRange | null | false = false;
   private cacheRowCount = -1;
   private cacheColCount = -1;
+  private projectionColumns: readonly { id: string }[] | null = null;
+  private projectionRowRevision = -1;
+
+  /** Compare identities only when a projection changes, never on ordinary scrolling. */
+  syncProjection(rowRevision: number, columns: readonly { id: string }[]): boolean {
+    const previousColumns = this.projectionColumns;
+    const previousRevision = this.projectionRowRevision;
+    this.projectionColumns = columns;
+    this.projectionRowRevision = rowRevision;
+    if (!this.hasAnchor() || previousColumns == null) return false;
+    return rowRevision !== previousRevision || previousColumns !== columns && (
+      previousColumns.length !== columns.length || previousColumns.some((column, index) => column.id !== columns[index].id)
+    );
+  }
 
   getAnchor(): GridPoint | null {
     return this.rangeAnchorCell;

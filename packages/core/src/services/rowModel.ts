@@ -694,6 +694,7 @@ export class RowModel<TData = any> {
 
     this.core.selectionService.onRowsRebuilt(resolveRowId != null);
     this.refreshPipeline();
+    this.core.selectionService.publishDataSelection();
   }
 
   getChildrenIds(id: string): string[] {
@@ -753,9 +754,9 @@ export class RowModel<TData = any> {
       if (!Array.isArray(children)) {
         throw new TypeError("[MachTable] loadTreeChildren must resolve to an array.");
       }
-      const selectionChanged = this.replaceTreeChildren(node, children as readonly TData[]);
+      this.replaceTreeChildren(node, children as readonly TData[]);
       if (!current()) return [];
-      this.core.selectionService.publishSelection(selectionChanged);
+      this.core.selectionService.publishDataSelection();
       if (current()) this.core.emit("treeChildrenLoaded", { rowId: id, rowNode: node, children });
       return children;
     }).catch((error: unknown) => {
@@ -780,7 +781,7 @@ export class RowModel<TData = any> {
     return request;
   }
 
-  private replaceTreeChildren(parent: RowNode<TData>, children: readonly TData[]): boolean {
+  private replaceTreeChildren(parent: RowNode<TData>, children: readonly TData[]): void {
     const removed = new Set<string>();
     const stack = [...this.getChildrenIds(parent.id)];
     while (stack.length > 0) {
@@ -807,11 +808,9 @@ export class RowModel<TData = any> {
     parent.treeLoading = false;
     parent.treeLoadError = undefined;
     this.reindexAll();
-    let selectionChanged = false;
     this.refreshRows(() => {
-      selectionChanged = this.core.selectionService.onRowsRebuilt(true, parent, inheritSelection);
+      this.core.selectionService.onRowsRebuilt(true, parent, inheritSelection);
     });
-    return selectionChanged;
   }
 
   private validateTreeChildren(children: readonly TData[], replacedIds: ReadonlySet<string>, depth: number): void {
@@ -877,11 +876,13 @@ export class RowModel<TData = any> {
           if (this.treeLoadControllers.size) this.cancelTreeLoad(node.id);
           this.nodesById.delete(node.id);
           this.childIds.delete(node.id);
+          this.core.selectionService.onRowRemoved(node.id);
         }
         return !drop;
       });
       const remaining = new Set(this.loadedRowNodes);
       this.roots = this.roots.filter((node) => remaining.has(node));
+      this.pruneRemovedTreeChildren();
     }
 
     if (transaction.update?.length) {
@@ -894,6 +895,7 @@ export class RowModel<TData = any> {
         }
         if (node) {
           replacements.push({ node, before: node.data, after: data });
+          this.core.selectionService.onRowDataChanged(node.id, node.data, data);
           node.data = data;
           externallyReplacedIds.push(node.id);
           this.core.bodyRenderer.invalidateRowHeight(node);
@@ -926,9 +928,11 @@ export class RowModel<TData = any> {
     }
 
     const impact = { pipelineChanged: this.transactionNeedsPipeline(transaction, replacements), updatedRowIds: replacements.map(({ node }) => node.id) };
+    this.reconcileTransactionSelection(transaction);
     this.core.undoService.invalidateRows(externallyReplacedIds);
     this.refreshTransaction(impact, refresh);
     this.core.changeTracker.clearRows(externallyReplacedIds);
+    this.core.selectionService.publishDataSelection(refresh);
     return impact;
   }
 
@@ -937,6 +941,21 @@ export class RowModel<TData = any> {
     if (!refresh) return;
     if (impact.pipelineChanged) this.refreshPipeline();
     else if (impact.updatedRowIds.length) this.emitIncrementalModelUpdate();
+  }
+
+  private reconcileTransactionSelection(transaction: RowTransaction<TData>): void {
+    if (!this.isTree || (!transaction.remove?.length && !transaction.add?.length)) return;
+    this.core.selectionService.onRowsRebuilt(true);
+  }
+
+  private pruneRemovedTreeChildren(): void {
+    if (!this.isTree) return;
+    // Detach old relationships before an add can reuse a removed child's ID.
+    for (const [parent, children] of this.childIds) {
+      const retained = children.filter(id => this.nodesById.has(id));
+      if (retained.length) this.childIds.set(parent, retained);
+      else this.childIds.delete(parent);
+    }
   }
 
   applyTransactions(transactions: readonly RowTransaction<TData>[]): RowTransactionImpact {
@@ -953,6 +972,7 @@ export class RowModel<TData = any> {
     }
     if (pipelineChanged) this.refreshPipeline();
     else if (updatedRowIds.size > 0) this.emitIncrementalModelUpdate();
+    this.core.selectionService.publishDataSelection();
     return { pipelineChanged, updatedRowIds: [...updatedRowIds] };
   }
 

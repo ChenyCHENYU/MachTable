@@ -55,6 +55,8 @@ const columns = defineVueColumns<Row>([
 
 默认 `list` 显示序号和内置分页，可通过 `:row-number="false"`、`:pagination="false"` 分别关闭。需要定制序号时直接声明 `indexColumn()`。
 
+本地表格需要实时更新批量操作或合计时，使用 `useMachTable<Row>({ selection: true })`，通过 `table.selectedRows.value` 读取当前勾选的行。只需在按钮点击时读取可用 `table.api.value?.selection.getRows()`。服务端跨页选择使用 `/workflows` 的 `useMachTableQuery()`。见[行选择](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/selection.md)。
+
 列省略 `width` 时按表头和有界的数据样本测宽，优先覆盖当前页。宽表可横向滚动，表头和单元格默认居中，单列可用 `align` 或 `headerAlign` 覆盖。
 
 固定高度的分栏只需给表格父容器提供可用高度，横向滚动条和分页都保留在表格内。随行数展开时使用 `dom-layout="autoHeight"`。

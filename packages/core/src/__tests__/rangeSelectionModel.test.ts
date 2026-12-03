@@ -1,7 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RangeSelectionModel } from "../services/rangeSelectionModel";
 
 describe("RangeSelectionModel", () => {
+  it("compares column identity only once per projection and preserves metadata-only column objects", () => {
+    const model = new RangeSelectionModel();
+    const readFirstId = vi.fn(() => "a"), readSecondId = vi.fn(() => "b");
+    const first = [{ get id() { return readFirstId(); } }, { get id() { return readSecondId(); } }];
+    expect(model.syncProjection(1, first)).toBe(false);
+    model.start({ row: 0, colIdx: 0 }, false);
+    for (let index = 0; index < 20; index++) expect(model.syncProjection(1, first)).toBe(false);
+    expect(readFirstId).not.toHaveBeenCalled();
+    expect(readSecondId).not.toHaveBeenCalled();
+    const metadata = [{ id: "a" }, { id: "b" }];
+    expect(model.syncProjection(1, metadata)).toBe(false);
+    expect(readFirstId).toHaveBeenCalledOnce();
+    expect(readSecondId).toHaveBeenCalledOnce();
+    for (let index = 0; index < 20; index++) expect(model.syncProjection(1, metadata)).toBe(false);
+    expect(readFirstId).toHaveBeenCalledOnce();
+    expect(readSecondId).toHaveBeenCalledOnce();
+    expect(model.syncProjection(1, [{ id: "b" }])).toBe(true);
+    model.clear();
+    expect(model.syncProjection(2, [])).toBe(false);
+  });
+
+  it("invalidates active positional ranges on a changed row projection revision", () => {
+    const model = new RangeSelectionModel();
+    const columns = [{ id: "a" }];
+    model.syncProjection(1, columns);
+    model.start({ row: 0, colIdx: 0 }, false);
+    expect(model.syncProjection(2, columns)).toBe(true);
+    model.clear();
+    expect(model.syncProjection(2, columns)).toBe(false);
+  });
+
   it("normalizes reverse ranges and clamps them to model bounds", () => {
     const model = new RangeSelectionModel();
     model.start({ row: 8, colIdx: 4 }, false);

@@ -1,8 +1,8 @@
-import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
+import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import { resolveSource } from "./source";
 import { createMachTableCommands, createMachTablePreset, type GridOptions, type MachTableCommands } from "@agile-team/mach-table";
 import type { MachTableVueProps } from "./MachTable";
-import { useMachTable, type UseMachTableReturn } from "./useMachTable";
+import { useLocalSelection, useMachTable, type UseMachTableReturn } from "./useMachTable";
 import { useMachTableEditing, type UseMachTableEditingOptions, type UseMachTableEditingReturn } from "./useMachTableEditing";
 import { useMachTableQuery, type MachTablePageResult, type UseMachTableQueryOptions, type UseMachTableQueryReturn } from "./useMachTableQuery";
 
@@ -71,15 +71,6 @@ export function useMachTableController<
     set: (value: string) => { quickFilterText.value = value.trim() ? value : null; }
   });
   const editing = useMachTableEditing(table, options.editing);
-  const localSelectedRows = shallowRef<TData[]>([]);
-
-  const syncSelection = (): void => {
-    localSelectedRows.value = table.api.value?.selection.getRows() ?? [];
-  };
-  if (!options.query) watch(table.api, (api, _previous, onCleanup) => {
-    if (api && !api.isDestroyed()) onCleanup(api.on("selectionChanged", syncSelection));
-    syncSelection();
-  }, { immediate: true });
 
   const reload = async (): Promise<void> => {
     if (query) await query.reload();
@@ -123,6 +114,7 @@ export function useMachTableController<
 
   // 先归属所有监听资源，再启动可能同步销毁作用域的首次远程请求。
   const query = useControllerQuery(options, quickFilterText);
-  const selectedRows = query?.selectedRows ?? localSelectedRows;
+  // Remote queries always return their own snapshot, even after synchronous scope disposal.
+  const selectedRows = query?.selectedRows ?? useLocalSelection(table.api);
   return { table, query, editing, bindings, search, selectedRows, selectedCount, busy, error, commands, reload };
 }

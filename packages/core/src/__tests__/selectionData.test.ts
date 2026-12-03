@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GridCore } from "../core/gridCore";
+import type { GridOptions, SelectionChangedEvent } from "../index";
+
+interface Row { id: string; status: string; children?: Row[] }
+const cores: GridCore<Row>[] = [];
+afterEach(() => { for (const core of cores.splice(0)) core.destroy(); document.body.replaceChildren(); });
+
+function mount(extra: GridOptions<Row> = {}): GridCore<Row> {
+  const host = document.body.appendChild(document.createElement("div"));
+  const core = new GridCore<Row>(host, {
+    rowKey: "id", pagination: false, rowNumber: false, rowSelection: "multiple",
+    rowData: [{ id: "1", status: "draft" }, { id: "2", status: "draft" }],
+    columnDefs: [{ field: "id", width: 100 }, { field: "status", width: 100 }], ...extra
+  });
+  cores.push(core);
+  return core;
+}
+
+describe("selection snapshots after data commits", () => {
+  it("does not refresh the selection header or publish when both data snapshots have no selection", () => {
+    const core = mount();
+    const refresh = vi.spyOn(core.headerRenderer, "refreshSelectAllCheckbox");
+    const changed = vi.fn(); core.api.on("selectionChanged", changed);
+    core.rowModel.setRowData([{ id: "1", status: "fresh" }]);
+    core.rowModel.setRowData([]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("publishes fresh same-ID rows and removals once without inventing user selection intent", () => {
+    const core = mount(), { api } = core;
+    api.selection.setById("1");
+    const emit = vi.spyOn(core, "emit");
+    const changed = vi.fn(); api.on("selectionChanged", changed);
+    const fresh = { id: "1", status: "released" };
+    api.rows.setData([fresh]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0]).toMatchObject({ source: "data", selectedRows: [fresh] });
+    expect(changed.mock.calls[0][0].selectedRows[0]).toBe(fresh);
+    expect(api.selection.getIds()).toEqual(["1"]);
+    expect(emit.mock.calls.find(([type]) => type === "selectionChanged")?.[2]).toBe(false);
+    changed.mockClear();
+    api.rows.setData([fresh]);
+    expect(changed).not.toHaveBeenCalled();
+    api.rows.setData([]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0]).toMatchObject({ source: "data", selectedRows: [] });
+    expect(api.selection.getIds()).toEqual([]);
+    const selectionCalls = emit.mock.calls.filter(([type]) => type === "selectionChanged");
+    expect(selectionCalls[selectionCalls.length - 1]?.[2]).toBe(true);
+  });
+
+  it("keeps transactions, selected node flags and saved IDs consistent after removing and reusing an ID", () => {
+    const { api } = mount(); api.selection.setById("1");
+    const changed = vi.fn(); api.on("selectionChanged", changed);
+    const fresh = { id: "1", status: "released" };
+    api.rows.transact({ update: [fresh] });
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0].selectedRows[0]).toBe(fresh);
+    changed.mockClear();
+    api.rows.transact({ remove: [fresh], add: [{ id: "1", status: "new" }] });
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0]).toMatchObject({ source: "data", selectedRows: [] });
+    expect(api.selection.getIds()).toEqual([]);
+    expect(api.state.get().selectedRowIds).toEqual([]);
+    expect(api.rows.getById("1")?.selected).toBe(false);
+    expect(api.selection.getRows()).toEqual([]);
+  });
+
+  it("does not scan selected rows for unselected updates, sorting, filtering or scrolling", () => {
+    const core = mount(), { api } = core; api.selection.setById("1");
+    const changed = vi.fn(); api.on("selectionChanged", changed);
+    const scan = vi.spyOn(core.selectionService, "getSelectedNodes");
+    api.rows.transact({ update: [{ id: "2", status: "released" }] });
+    api.sorting.setModel([{ colId: "status", direction: "desc" }]);
+    api.filtering.setQuickText("draft");
+    core.bodyRenderer.syncScroll();
+    expect(changed).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("publishes only the final selection snapshot of an asynchronous transaction batch", async () => {
+    const { api } = mount(); api.selection.setById("1");
+    const changed = vi.fn(); api.on("selectionChanged", changed);
+    const first = api.rows.transactAsync({ update: [{ id: "1", status: "released" }] });
+    const second = api.rows.transactAsync({ remove: [{ id: "1", status: "released" }] });
+    api.rows.flushTransactions(); await Promise.all([first, second]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0]).toMatchObject({ source: "data", selectedRows: [] });
+    expect(api.selection.getIds()).toEqual([]);
+  });
+
+  it("reconciles a checked tree subtree when children or the parent are removed", () => {
+    const child = { id: "child", status: "draft" };
+    const parent = { id: "parent", status: "draft", children: [child] };
+    const { api } = mount({ treeData: true, autoCheckedChildren: true, rowData: [parent] });
+    api.selection.setById("parent");
+    expect(api.selection.getIds()).toEqual(["parent", "child"]);
+    const changed = vi.fn(); api.on("selectionChanged", changed);
+    api.rows.transact({ remove: [child] });
+    expect(api.selection.getIds()).toEqual(["parent"]);
+    expect(api.rows.getById("parent")?.selected).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    changed.mockClear();
+    api.rows.transact({ remove: [parent] });
+    expect(api.selection.getIds()).toEqual([]);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it("detaches a removed tree child before the same transaction reuses its ID for a new root", () => {
+    const child = { id: "child", status: "old" };
+    const parent = { id: "parent", status: "draft", children: [child] };
+    const core = mount({ treeData: true, autoCheckedChildren: true, rowData: [parent] });
+    core.api.selection.setById("parent");
+    const replacement = { id: "child", status: "new root" };
+    core.api.rows.transact({ remove: [child], add: [replacement] });
+    expect(core.rowModel.getChildrenIds("parent")).toEqual([]);
+    expect(core.api.rows.getById("child")?.data).toBe(replacement);
+    expect(core.api.rows.getById("child")?.selected).toBe(false);
+    expect(core.api.selection.getIds()).toEqual(["parent"]);
+    expect(core.api.rows.getCount()).toBe(2);
+  });
+
+  it.each(["replace", "destroy"] as const)("does not overwrite a reentrant %s from a data-selection observer", (action) => {
+    const { api } = mount(); api.selection.setById("1");
+    const latest = { id: "1", status: "latest" };
+    const events: SelectionChangedEvent<Row>[] = [];
+    api.on("selectionChanged", event => {
+      events.push(event);
+      if (events.length !== 1) return;
+      if (action === "destroy") api.destroy();
+      else api.rows.setData([latest]);
+    });
+    const trailing = vi.fn(); api.on("selectionChanged", trailing);
+    expect(() => api.rows.setData([{ id: "1", status: "intermediate" }])).not.toThrow();
+    if (action === "destroy") expect(api.isDestroyed()).toBe(true);
+    else {
+      expect(events).toHaveLength(2);
+      expect(events[1].selectedRows[0]).toBe(latest);
+      expect(trailing.mock.calls[trailing.mock.calls.length - 1]?.[0].selectedRows[0]).toBe(latest);
+      expect(api.selection.getRows()[0]).toBe(latest);
+      api.rows.setData([latest]);
+      expect(events).toHaveLength(2);
+    }
+  });
+});

@@ -103,7 +103,7 @@ export function useMachTableQuerySelection<TData>(
   };
 
   const onSelectionChanged = (event: SelectionChangedEvent<TData>): void => {
-    if (suppressSelectionEvents) return;
+    if (suppressSelectionEvents || event.source === "data") return;
     const selected = event.selectedRows;
     if (allMatching) {
       selectedById.clear();

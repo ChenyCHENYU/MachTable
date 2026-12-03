@@ -108,6 +108,8 @@ export interface SelectionChangedEvent<TData = any> extends GridEventBase<TData>
   type: "selectionChanged";
   selectedNodes: RowNode<TData>[];
   selectedRows: TData[];
+  /** Data replacement/removal refreshed the selection snapshot, without a new selection intent. */
+  source?: "data";
 }
 
 export interface SortChangedEvent<TData = any> extends GridEventBase<TData> {

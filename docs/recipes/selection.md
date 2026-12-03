@@ -74,12 +74,13 @@ rowSelection: "single"
 api.selection.getRows();                     // 数据数组（含被过滤隐藏的选中行）
 api.selection.getNodes();                      // 行节点
 api.selection.getIds();                        // id 数组（无限模式未加载行也在内）
-api.selection.getVisibleRows();                   // 仅当前过滤可见的选中行
+api.selection.getVisibleRows();              // 当前展示页内的选中行
 
 api.selection.setById("r5");                    // 选中（默认清除其他）
 api.selection.setById("r6", true, false);       // 选中且不清除其他
 api.selection.setRows([rowA, rowB]);              // 按数据引用批量选中
-api.selection.selectAll(true);                         // 全选过滤结果
+api.selection.selectAll(true);               // 选中当前展示页的行
+api.selection.selectAll(false);              // 选中已加载的行，包括筛选隐藏的行
 api.selection.clear();
 ```
 
@@ -91,7 +92,7 @@ api.selection.clear();
 | --- | --- |
 | 过滤隐藏选中行 | 选中保留（`api.selection.getRows()` 仍返回） |
 | 排序 | 选中跟随数据行 |
-| `rows.setData` 全量替换 | 有稳定 `rowKey`：按 id 保留选中；无：清空 |
+| `rows.setData` 全量替换 | 有稳定 `rowKey` 时保留仍存在的选中 ID，并返回替换后的数据；无稳定键时清空 |
 | `api.rows.transact({ remove })` | 选中随行删除 |
 | 无限滚动翻块 / reload | 按 id 跨块保留 |
 
@@ -112,6 +113,22 @@ onSelectionChanged: (e) => {
   console.log(e.selectedRows.length, e.selectedNodes.map((n) => n.id));
 }
 ```
+
+数据替换或事务改变选中结果时，事件携带 `source: "data"`。工具栏使用最新的 `selectedRows`。仅响应用户或程序主动勾选的逻辑可以跳过这类数据通知。Vue 和 React 的 `useMachTableController` 已同步提供 `selectedRows` 和 `selectedCount`，远程查询沿用其跨页选择规则。
+
+## Vue 响应式勾选结果
+
+本地表格要用勾选结果更新按钮、计数或合计时，在现有 `useMachTable()` 上开启订阅。设置稳定的 `row-key`，数据刷新后会保留仍存在的勾选项，并读取对应的最新记录。
+
+```ts
+import { computed } from "vue";
+import { useMachTable } from "@agile-team/mach-table-vue";
+
+const table = useMachTable<Order>({ selection: true });
+const selectedCount = computed(() => table.selectedRows.value.length);
+```
+
+模板沿用 `<MachTable :ref="table.ref" row-key="id" row-selection="multiple" />`，列中使用 `selectionColumn()` 显示复选框。通过 `table.api.value?.selection` 修改勾选。默认的 `useMachTable()` 保持按需读取，服务端跨页勾选使用[查询工作流](/recipes/remote-query)。
 
 ## 常见问题
 

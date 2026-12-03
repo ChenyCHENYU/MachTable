@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createMachTableCommands, type GridOptions, type MachTableCommands } from "@agile-team/mach-table";
+import { createMachTableCommands, type GridOptions, type MachTableCommands, type SelectionChangedEvent } from "@agile-team/mach-table";
 import { useMachTable, type UseMachTableReturn } from "./useMachTable";
 import { useMachTableEditing, type UseMachTableEditingOptions, type UseMachTableEditingReturn } from "./useMachTableEditing";
 import type { UseMachTableQueryReturn } from "./useMachTableQuery";
@@ -33,17 +33,40 @@ export function useMachTableController<TData>(
   const table = useMachTable<TData>();
   const editing = useMachTableEditing(table, options.editing);
   const [localSelection, setLocalSelection] = useState<TData[]>([]);
+  const latestSelection = useRef<TData[]>([]);
+  const selectedIds = useRef(new Set<string>());
+  const pendingDataRender = useRef<TData[] | null>(null);
   const query = options.query ?? null;
   const { search, setSearch, remoteSearch } = useControllerSearch(table, query, options.initialSearch);
+
+  useEffect(() => {
+    // Child table effects may refresh inline rowData again during this follow-up.
+    // Consume only the render requested by that snapshot, after those effects.
+    if (pendingDataRender.current === localSelection) pendingDataRender.current = null;
+  }, [localSelection]);
 
   useEffect(() => {
     const api = table.api;
     if (query) return;
     if (!api || api.isDestroyed()) {
+      latestSelection.current = [];
+      selectedIds.current.clear();
+      pendingDataRender.current = null;
       setLocalSelection((rows) => rows.length ? [] : rows);
       return;
     }
-    const sync = () => setLocalSelection(api.selection.getRows());
+    const sync = (event?: SelectionChangedEvent<TData>) => {
+      const rows = event?.selectedRows ?? api.selection.getRows();
+      const ids = event ? event.selectedNodes.map(node => node.id) : api.selection.getIds();
+      const membershipChanged = ids.length !== selectedIds.current.size || ids.some(id => !selectedIds.current.has(id));
+      latestSelection.current = rows;
+      if (membershipChanged) selectedIds.current = new Set(ids);
+      if (event?.source === "data" && !membershipChanged) {
+        if (pendingDataRender.current) return;
+        pendingDataRender.current = rows;
+      } else pendingDataRender.current = null;
+      setLocalSelection(rows);
+    };
     sync();
     return api.on("selectionChanged", sync);
   }, [query, table.api]);
@@ -57,7 +80,7 @@ export function useMachTableController<TData>(
     if (remoteSearch) commands.search = remoteSearch;
     return commands;
   }, [reload, table.apiRef, remoteSearch]);
-  const selectedRows = query?.selectedRows ?? localSelection;
+  const selectedRows = query?.selectedRows ?? latestSelection.current;
   const selectedCount = query
     ? query.selectionState.mode === "allMatching"
       ? Math.max(0, query.total - query.selectionState.excludedKeys.length)
@@ -71,7 +94,7 @@ export function useMachTableController<TData>(
     bindings: query?.bindings ?? {},
     search,
     setSearch,
-    selectedRows,
+    get selectedRows() { return query?.selectedRows ?? latestSelection.current; },
     selectedCount,
     busy: query?.loading === true || editing.saving,
     error: query?.error ?? editing.saveError ?? null,

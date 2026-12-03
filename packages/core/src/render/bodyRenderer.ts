@@ -675,6 +675,7 @@ export class BodyRenderer {
 
   rebuildPool(): void {
     this.treeColumnCache = undefined;
+    this.syncRangeProjection();
     this.invalidateRangeCache();
     this.clearPool(true);
     this.firstRenderedRow = 0;
@@ -1512,6 +1513,7 @@ export class BodyRenderer {
   }
 
   prepareDataChange(): void {
+    this.syncRangeProjection();
     if (this.focusedCell && this.focusedCell.rowIndex >= this.core.rowModel.getDisplayedRowCount()) {
       this.setFocusedCell(null, null);
     }
@@ -1540,7 +1542,17 @@ export class BodyRenderer {
     this.rangeSelection.invalidate();
   }
 
+  private syncRangeProjection(): void {
+    if (!this.rangeSelection.syncProjection(this.core.rowModel.getDisplayRevision(), this.core.columnModel.getOrderedVisible())) return;
+    // Positional focus cannot become the clipboard fallback for a discarded rectangle.
+    this.rangeDragging = false;
+    this.cancelFillDrag();
+    this.setFocusedCell(null, null);
+    this.clearRangeSelection();
+  }
+
   normalizedRange(): NormalizedRange | null {
+    this.syncRangeProjection();
     const rowCount = this.core.rowModel.getDisplayedRowCount();
     const colCount = this.core.columnModel.getOrderedVisible().length;
     return this.rangeSelection.normalize(rowCount, colCount);
@@ -1570,6 +1582,7 @@ export class BodyRenderer {
   }
 
   getPasteStart(): { row: number; colIdx: number } | null {
+    this.syncRangeProjection();
     const anchor = this.rangeSelection.getAnchor();
     if (anchor) {
       return { row: anchor.row, colIdx: anchor.colIdx };
@@ -1579,7 +1592,7 @@ export class BodyRenderer {
   }
 
   clearRangeSelection(): void {
-    const old = this.normalizedRange();
+    const old = this.rangeSelection.hasAnchor();
     this.rangeSelection.clear();
     if (old) {
       this.refreshRangeClasses();
@@ -1604,6 +1617,7 @@ export class BodyRenderer {
   }
 
   startRange(row: number, colIdx: number, extend: boolean): void {
+    this.syncRangeProjection();
     this.rangeSelection.start({ row, colIdx }, extend);
     this.refreshRangeClasses();
     this.updateFillHandle();
@@ -1611,6 +1625,7 @@ export class BodyRenderer {
   }
 
   moveRangeEnd(row: number, colIdx: number): void {
+    this.syncRangeProjection();
     if (!this.rangeSelection.hasAnchor()) {
       const focus = this.focusedCell;
       if (!focus) return;
@@ -1776,6 +1791,7 @@ export class BodyRenderer {
   }
 
   private onFillMove = (e: Event): void => {
+    this.syncRangeProjection();
     const drag = this.fillDrag;
     if (!drag) return;
     const me = e as MouseEvent;
@@ -1850,6 +1866,7 @@ export class BodyRenderer {
   }
 
   private onFillUp = (e: Event): void => {
+    this.syncRangeProjection();
     const drag = this.fillDrag;
     if (!drag) return;
     const me = e as MouseEvent;

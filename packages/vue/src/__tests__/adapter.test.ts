@@ -21,6 +21,7 @@ import DefaultPlugin, {
   type ColDef,
   type GridApi,
   type MachTableCommands,
+  type MachTableVueProps,
 } from "../index";
 import { MachTableToolbar, MachTableUiPlugin } from "../ui";
 import {
@@ -873,6 +874,54 @@ describe("Vue adapter", () => {
     expect(getRows).toHaveBeenCalledOnce();
     expect(gridRoot.classList.contains("before")).toBe(false);
     expect(gridRoot.classList.contains("after")).toBe(true);
+    app.unmount();
+  });
+
+  it("keeps host attributes separate while grid aliases update and restore application defaults", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const aliases = shallowRef<Pick<MachTableVueProps,
+      "gridClassName" | "gridAriaLabel" | "gridAriaLabelledBy" | "gridAriaDescribedBy"
+    >>({
+      gridClassName: "inner-override",
+      gridAriaLabel: "Override label",
+      gridAriaLabelledBy: "",
+      gridAriaDescribedBy: "override-description"
+    });
+    const app = createApp({ render: () => h(MachTable, {
+      className: "route-host", "aria-label": "Host label",
+      columnDefs: [{ field: "id" }], rowData: [{ id: 1 }], pagination: false,
+      ...aliases.value
+    }) });
+    app.use(MachTablePlugin, { defaults: {
+      className: "inner-default", ariaLabel: "Default label",
+      ariaLabelledBy: "default-title", ariaDescribedBy: "default-description"
+    } });
+    app.mount(host);
+    await nextTick();
+    const wrapper = host.querySelector<HTMLElement>(".mach-vue-host")!;
+    const grid = host.querySelector<HTMLElement>('[role="grid"]')!;
+    expect(wrapper.classList.contains("route-host")).toBe(true);
+    expect(wrapper.getAttribute("aria-label")).toBe("Host label");
+    expect(grid.classList.contains("route-host")).toBe(false);
+    expect(grid.classList.contains("inner-override")).toBe(true);
+    expect(grid.getAttribute("aria-label")).toBe("Override label");
+    expect(grid.getAttribute("aria-labelledby")).toBeNull();
+    expect(grid.getAttribute("aria-describedby")).toBe("override-description");
+
+    aliases.value = { ...aliases.value, gridAriaLabelledBy: "override-title" };
+    await nextTick();
+    expect(grid.getAttribute("aria-label")).toBeNull();
+    expect(grid.getAttribute("aria-labelledby")).toBe("override-title");
+
+    aliases.value = {};
+    await nextTick();
+    expect(host.querySelector('[role="grid"]')).toBe(grid);
+    expect(grid.classList.contains("inner-override")).toBe(false);
+    expect(grid.classList.contains("inner-default")).toBe(true);
+    expect(grid.getAttribute("aria-label")).toBeNull();
+    expect(grid.getAttribute("aria-labelledby")).toBe("default-title");
+    expect(grid.getAttribute("aria-describedby")).toBe("default-description");
+    expect(wrapper.getAttribute("aria-label")).toBe("Host label");
     app.unmount();
   });
 

@@ -176,8 +176,11 @@ export function useMachTableQuery<
     stateRef.current.rows = rows;
     setView({ page, rows, total });
     notifyRemoteQuery(optionsRef.current, "onSuccess", result);
-    queueMicrotask(syncVisibleSelection);
-  }, [selected, syncVisibleSelection]);
+  }, [selected]);
+
+  // Child table effects commit rowData before this parent effect. A request
+  // microtask can otherwise try to select rows that Core has not received yet.
+  useEffect(syncVisibleSelection, [rows, syncVisibleSelection]);
 
   const load = useCallback(async (): Promise<void> => {
     if (disposed.current) return;
@@ -287,7 +290,7 @@ export function useMachTableQuery<
     scheduleLoad(true);
   }, [clearSelection, scheduleLoad]);
   const onSelectionChanged = useCallback((event: SelectionChangedEvent<TData>): void => {
-    if (suppressSelection.current) return;
+    if (suppressSelection.current || event.source === "data") return;
     if (allMatching.current) {
       selectedById.current.clear();
       const nextVisible = new Set(event.selectedRows.map(rowId));
