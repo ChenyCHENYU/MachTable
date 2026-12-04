@@ -4,7 +4,7 @@ import { createMachTableCommands, createMachTablePreset, type GridOptions, type 
 import type { MachTableVueProps } from "./MachTable";
 import { useLocalSelection, useMachTable, type UseMachTableReturn } from "./useMachTable";
 import { useMachTableEditing, type UseMachTableEditingOptions, type UseMachTableEditingReturn } from "./useMachTableEditing";
-import { useMachTableQuery, type MachTablePageResult, type UseMachTableQueryOptions, type UseMachTableQueryReturn } from "./useMachTableQuery";
+import { useMachTableQuery, type MachTablePageResult, type MachTableQueryBindings, type UseMachTableQueryOptions, type UseMachTableQueryReturn } from "./useMachTableQuery";
 
 export type MachTableBindingSource<T> = T | Readonly<{ value: T }> | (() => T);
 export type MachTableEditMode = "none" | "cell" | "row";
@@ -18,6 +18,7 @@ export interface UseMachTableControllerOptions<
   query?: UseMachTableQueryOptions<TData, TQuery, TResult>;
   editing?: UseMachTableEditingOptions<TData>;
   initialSearch?: string;
+  /** Additional loading state; false cannot hide an active remote query. */
   loading?: MachTableBindingSource<boolean>;
   theme?: MachTableBindingSource<NonNullable<GridOptions<TData>["theme"]>>;
   editMode?: MachTableBindingSource<MachTableEditMode>;
@@ -61,6 +62,17 @@ function useControllerQuery<TData, TQuery, TResult extends MachTablePageResult<T
 export function useMachTableController<
   TData, TQuery = Record<string, unknown>, TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
 >(
+  options: UseMachTableControllerOptions<TData, TQuery, TResult> & { query: UseMachTableQueryOptions<TData, TQuery, TResult> }
+): Omit<UseMachTableControllerReturn<TData>, "query" | "bindings"> & {
+  query: UseMachTableQueryReturn<TData, MachTableQueryBindings<TData>>;
+  bindings: ComputedRef<Omit<MachTableVueProps<TData>, "pagination"> & MachTableQueryBindings<TData>>;
+};
+export function useMachTableController<
+  TData, TQuery = Record<string, unknown>, TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
+>(options?: UseMachTableControllerOptions<TData, TQuery, TResult>): UseMachTableControllerReturn<TData>;
+export function useMachTableController<
+  TData, TQuery = Record<string, unknown>, TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
+>(
   options: UseMachTableControllerOptions<TData, TQuery, TResult> = {}
 ): UseMachTableControllerReturn<TData> {
   const table = useMachTable<TData>();
@@ -89,7 +101,7 @@ export function useMachTableController<
     const loading = resolveSource(options.loading);
     const theme = resolveSource(options.theme);
     const editMode = resolveSource(options.editMode);
-    if (loading !== undefined) value.loading = loading;
+    if (loading !== undefined) value.loading = loading || query?.loading.value === true;
     if (theme !== undefined) value.theme = theme;
     if (editMode !== undefined) {
       value.editType = editMode === "row" ? "fullRow" : "cell";

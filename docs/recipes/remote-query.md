@@ -37,7 +37,23 @@ const columns: ColDef<Order>[] = [
 
 默认就是 `list`，无需声明场景、外部分页器、手动 `loading` 或请求序号。`bindings` 连接服务端分页、排序、过滤、加载和错误状态，表格继续使用内置 Overlay；标准页面不需要重复写 `#empty` 插槽。查询失败后可调用 `table.retry()`；内置错误文案不代表自动提供了重试按钮。
 
-需要防抖时添加 `debounceMs`。用 `initialPage` 指定首次请求页，用 `pageSize` 和 `pageSizeOptions` 配置每页条数。`showTotal`、`showPageSizeSelector`、`showPageJump` 控制分页条显示。品牌化空态或就地重试按钮按需配置。
+需要防抖时添加 `debounceMs`。用 `initialPage` 指定首次请求页，用 `pageSize` 和 `pageSizeOptions` 配置每页条数。`showTotal`、`showPageSizeSelector`、`showPageJump` 控制分页条显示。
+
+同页的窄明细可以只覆盖分页样式。查询绑定始终包含服务端分页对象，页码、每页条数和总数由工作流提供。Vue 可以这样绑定，React 直接读取 `table.bindings.pagination`。
+
+```ts
+import { computed } from "vue";
+
+const detailBindings = computed(() => {
+  const options = table.bindings.value;
+  return {
+    ...options,
+    pagination: { ...options.pagination, variant: "classic" as const }
+  };
+});
+```
+
+品牌化空态或就地重试按钮可通过查询选项配置。
 
 ```ts
 useMachTableQuery({

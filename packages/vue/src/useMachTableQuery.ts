@@ -22,11 +22,12 @@ import {
   type SortChangedEvent,
   type SortModel
 } from "@agile-team/mach-table";
-import { fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, remotePageSizes, rowIdFromKey, snapshotQueryValue } from "@agile-team/mach-table/adapter";
+import { fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, remotePageSizes, rowIdFromKey, snapshotQueryValue, type MachTableQueryBindings } from "@agile-team/mach-table/adapter";
 import { resolveSource } from "./source";
 import { remoteQueryField, useMachTableQuerySelection, type MachTableRemoteSelectionState, type RemoteQuerySnapshot } from "./useMachTableQuerySelection";
 
 export type { MachTableRemoteSelectionState } from "./useMachTableQuerySelection";
+export type { MachTableQueryBindings } from "@agile-team/mach-table/adapter";
 
 export type MachTableQuerySource<TQuery> =
   | TQuery
@@ -85,7 +86,7 @@ export interface UseMachTableQueryOptions<
   onError?(error: unknown): void;
 }
 
-export interface UseMachTableQueryReturn<TData> {
+export interface UseMachTableQueryReturn<TData, TBindings extends GridOptions<TData> = GridOptions<TData>> {
   rows: Ref<TData[]>;
   loading: Ref<boolean>;
   error: Ref<unknown | null>;
@@ -99,7 +100,7 @@ export interface UseMachTableQueryReturn<TData> {
   /** Explicit selections retain loaded snapshots; allMatching contains only selected rows from the last accepted page. */
   selectedRows: Ref<TData[]>;
   selectionState: ComputedRef<MachTableRemoteSelectionState>;
-  bindings: ComputedRef<GridOptions<TData>>;
+  bindings: ComputedRef<TBindings>;
   reload(options?: { resetPage?: boolean }): Promise<void>;
   retry(): Promise<void>;
   reset(): Promise<void>;
@@ -120,7 +121,7 @@ export function useMachTableQuery<
   TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
 >(
   options: UseMachTableQueryOptions<TData, TQuery, TResult>
-): UseMachTableQueryReturn<TData> {
+): UseMachTableQueryReturn<TData, MachTableQueryBindings<TData>> {
   const view = shallowRef<RemoteQuerySnapshot<TData>>({
     page: finiteAtLeast(options.initialPage, 1, 1, true), rows: [], total: 0,
     selectedKeys: reactive([]), selectedRows: [], selectionState: { mode: "explicit", selectedKeys: [] }
@@ -217,7 +218,24 @@ export function useMachTableQuery<
 
   const onGridReady = (event: { api: GridApi<TData> }): void => {
     if (disposed) return;
+    const replacing = api !== null && api !== event.api;
     api = event.api;
+    if (replacing) {
+      // The surviving query owns replacement criteria, including empty/manual
+      // values. First mount keeps its initial-state/persistence precedence.
+      const previousSuppression = suppressGridEvents;
+      suppressGridEvents = true;
+      try {
+        api.batch((current) => {
+          current.sorting.setModel(sortModel.value);
+          current.filtering.setModel(filterModel.value);
+          current.filtering.setAdvancedModel(advancedFilterModel.value);
+          current.filtering.setQuickText(quickFilterText.value);
+        });
+      } finally {
+        suppressGridEvents = previousSuppression;
+      }
+    }
     void nextTick(selection.syncVisibleSelection);
   };
   const onPaginationChanged = (event: PaginationChangedEvent<TData>): void => {
@@ -247,7 +265,7 @@ export function useMachTableQuery<
     if (quickFilterText.value !== handledQuickFilterText) quickFilterText.value = handledQuickFilterText;
     onCriteriaChanged();
   };
-  const bindings = computed<GridOptions<TData>>(() => ({
+  const bindings = computed<MachTableQueryBindings<TData>>(() => ({
     rowData: rows.value,
     loading: loading.value,
     rowKey: rowId,

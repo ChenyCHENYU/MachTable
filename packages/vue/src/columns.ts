@@ -1,5 +1,5 @@
 import type { VNodeChild } from "vue";
-import type { CellRendererParams, ColDef, ColDefGroup } from "@agile-team/mach-table";
+import type { CellRendererParams, ColDef, ColDefGroup, ColumnHelper, FieldPath, FieldPathValue } from "@agile-team/mach-table";
 
 /** Vue-first cell rendering with the same compact row-first shape as UI table libraries. */
 export type VueCellRender<TData = any, TValue = any> = (
@@ -19,6 +19,17 @@ export interface VueColDefGroup<TData = any> extends Omit<ColDefGroup<TData>, "c
 }
 
 export type VueColumnDefinition<TData = any> = VueColDef<TData> | VueColDefGroup<TData>;
+
+export interface VueColumnHelper<TData> extends ColumnHelper<TData> {
+  accessor<TPath extends FieldPath<TData>>(
+    field: TPath,
+    definition?: Omit<VueColDef<TData, FieldPathValue<TData, TPath>>, "field">
+  ): VueColDef<TData, FieldPathValue<TData, TPath>>;
+  display<TValue = unknown>(
+    definition: Omit<VueColDef<TData, TValue>, "field"> & Required<Pick<VueColDef<TData, TValue>, "colId">>
+  ): VueColDef<TData, TValue>;
+  group(definition: VueColDefGroup<TData>): VueColDefGroup<TData>;
+}
 
 /** Compile-time helper that preserves typed row-first Vue render functions. */
 export function defineVueColumns<TData>(

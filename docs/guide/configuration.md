@@ -96,6 +96,8 @@ React 直接导入组件即可。需要统一约定时再增加 Provider：
 
 省略配置或传 `undefined` 都表示继承，`false` 表示明确关闭。例如 `pagination: { showPageJump: undefined }` 会保留上一层的跳页设置。数值仍受各选项的合法范围约束。数组整体替换，`defaultColDef`、`locale`、`components`、`columnTypes`、`pagination`、`statusBar` 和 `watermark` 按各自的对象合并规则处理。
 
+在 `detail` 表格上重新打开分页时，请明确选定样式。`detail` 的 `pagination: false` 已关闭上一层分页配置，`{ pageSize: 20 }` 因此使用 Core 的经典样式。希望显示数字页码时传 `{ variant: "numbered", pageSize: 20 }`。
+
 ## 退出或切换场景
 
 ```ts
@@ -139,7 +141,7 @@ tableRef.value?.explainOption("maxBodyHeight");
 // { source: "built-in preset:detail", value: 330, layers: [...] }
 ```
 
-自定义预设来源为 `preset:名称`，单表覆盖来源为 `table props`。诊断只用于开发工具和排错，不驱动业务逻辑。
+自定义预设来源为 `preset:名称`，单表覆盖来源为 `table props`。`explainOption()` 显示适配器合并结果。像 `rowHeight` 这样由 Core 计算的值，可在实例就绪后使用 `getApi()?.getOption("rowHeight")` 查看。诊断用于开发和排错。
 
 ## Core 原生接入
 

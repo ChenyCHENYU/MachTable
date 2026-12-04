@@ -146,7 +146,34 @@ provideMachTableConfig(() => ({
 />
 ```
 
-`tableConfig` 使用 `defineVueTableConfig<Row>()` 做完整类型检查，业务文件不需要额外的类型断言。对象 `v-bind` 与普通 props 使用同一套响应式更新路径，不增加第二套配置语义。
+`defineVueTableConfig()` 可以从已声明类型的 `rowData` 推断整行，`render` 中可直接访问业务字段。
+
+```ts
+import { defineVueTableConfig } from "@agile-team/mach-table-vue";
+
+type Order = { id: string; customer: string };
+const rows: Order[] = [{ id: "SO-001", customer: "星海科技" }];
+const tableConfig = defineVueTableConfig({
+  rowData: rows,
+  rowKey: "id",
+  columnDefs: [{ field: "customer", headerName: "客户", render: row => row.customer }]
+});
+```
+
+响应式数据可继续显式绑定。只包含布局的共享对象用 `satisfies MachTableVueProps` 保留实际属性，组合到有行数据的配置时仍能推断行类型。列定义独立于数据时，可用 `defineVueColumns<Row>()` 为回调提供类型。动态报表的列定义由接口字段生成，同一字段方案下复用列数组。
+
+已知字段可用已有的 `createColumnHelper<Row>()`。`accessor()` 会检查字段路径并推断单元格值，也可直接写 Vue `render`。
+
+```ts
+import { createColumnHelper } from "@agile-team/mach-table-vue";
+
+type Order = { id: string; amount: number };
+const { accessor } = createColumnHelper<Order>();
+const columns = [accessor("amount", {
+  headerName: "金额",
+  valueFormatter: ({ value }) => value.toFixed(2)
+})];
+```
 
 ```vue
 <MachTable

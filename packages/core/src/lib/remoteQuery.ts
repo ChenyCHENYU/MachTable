@@ -1,5 +1,11 @@
 import { abortable, isPromise } from "./abortable";
 import { finiteAtLeast } from "./optionValues";
+import type { GridOptions, PaginationConfig } from "../types/options";
+
+/** Query workflows always supply a complete controlled server pager. */
+export type MachTableQueryBindings<TData> = Omit<GridOptions<TData>, "pagination"> & {
+  pagination: PaginationConfig & { mode: "server"; page: number; pageSize: number; total: number };
+};
 
 export function remotePageSizes(options: readonly number[] | undefined, current: number): number[] {
   const sizes = [...(options ?? [10, 20, 50, 100]), current];

@@ -2,6 +2,9 @@
 import type { GridApi as CoreGridApi } from "@agile-team/mach-table";
 import type { GridApi as VueGridApi } from "@agile-team/mach-table-vue";
 import type { GridApi as ReactGridApi } from "@agile-team/mach-table-react";
+import coreRoot = require("@agile-team/mach-table");
+import vueRoot = require("@agile-team/mach-table-vue");
+import reactRoot = require("@agile-team/mach-table-react");
 import coreWorkbench = require("@agile-team/mach-table/workbench");
 import corePreferences = require("@agile-team/mach-table/preferences");
 import coreOrdering = require("@agile-team/mach-table/ordering");
@@ -22,6 +25,13 @@ import reactAnalysis = require("@agile-team/mach-table-react/analysis");
 import reactMultiRange = require("@agile-team/mach-table-react/multi-range");
 
 interface Row { id: string; amount: number }
+export const vueColumn = vueRoot.createColumnHelper<Row>().accessor("amount", {
+  render: (row, _index, params) => `${row.id}: ${params.value.toFixed(2)}`
+});
+// @ts-expect-error Vue renderer typing stays isolated from the Core helper.
+coreRoot.createColumnHelper<Row>().accessor("amount", { render: () => "" });
+// @ts-expect-error React still receives the original Core helper contract.
+reactRoot.createColumnHelper<Row>().accessor("amount", { render: () => "" });
 export const coreFeature: coreMultiRange.MultiRangeSelection = coreMultiRange.createMultiRangeSelection();
 export const coreCalculated = coreAnalysis.evaluateFormulas<Row>([{ id: "a", amount: 2 }], { total: "amount * 2" });
 export const corePivot: coreAnalysis.PivotResult = coreAnalysis.createPivot(coreCalculated.rows, {

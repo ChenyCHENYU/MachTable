@@ -14,8 +14,10 @@ import {
 } from "@agile-team/mach-table";
 import {
   fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, reconcileRemotePageSelection,
-  remotePageSizes, rowIdFromKey, snapshotQueryValue, type StagedRemotePage
+  remotePageSizes, rowIdFromKey, snapshotQueryValue, type MachTableQueryBindings, type StagedRemotePage
 } from "@agile-team/mach-table/adapter";
+
+export type { MachTableQueryBindings } from "@agile-team/mach-table/adapter";
 
 export type MachTableQuerySource<TQuery> = TQuery | (() => TQuery);
 
@@ -72,7 +74,7 @@ export interface UseMachTableQueryOptions<
   onError?(error: unknown): void;
 }
 
-export interface UseMachTableQueryReturn<TData> {
+export interface UseMachTableQueryReturn<TData, TBindings extends GridOptions<TData> = GridOptions<TData>> {
   rows: TData[];
   loading: boolean;
   error: unknown | null;
@@ -88,7 +90,7 @@ export interface UseMachTableQueryReturn<TData> {
   /** Explicit selections retain loaded snapshots; allMatching contains only selected rows from the last accepted page. */
   selectedRows: TData[];
   selectionState: MachTableRemoteSelectionState;
-  bindings: GridOptions<TData>;
+  bindings: TBindings;
   reload(options?: { resetPage?: boolean }): Promise<void>;
   retry(): Promise<void>;
   reset(): Promise<void>;
@@ -109,7 +111,7 @@ export function useMachTableQuery<
   TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
 >(
   options: UseMachTableQueryOptions<TData, TQuery, TResult>
-): UseMachTableQueryReturn<TData> {
+): UseMachTableQueryReturn<TData, MachTableQueryBindings<TData>> {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const [{ rows, page, total }, setView] = useState(() => ({
@@ -388,7 +390,7 @@ export function useMachTableQuery<
   }, []);
 
   const pageSizes = useMemo(() => remotePageSizes(options.pageSizeOptions, pageSize), [options.pageSizeOptions, pageSize]);
-  const bindings = useMemo<GridOptions<TData>>(() => ({
+  const bindings = useMemo<MachTableQueryBindings<TData>>(() => ({
     rowData: rows,
     loading,
     error,

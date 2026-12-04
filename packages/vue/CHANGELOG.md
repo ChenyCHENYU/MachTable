@@ -1,5 +1,17 @@
 # @agile-team/mach-table-vue
 
+## 0.42.15
+
+### Patch Changes
+
+- 修正 Vue 表格配置与列 helper 的渲染类型，保留行数据、字段路径和值类型推断；Vue helper 继续复用 Core 实现，不增加运行时包装。
+
+  查询工作流为实际返回的 bindings 保留完整服务端分页类型，兼容已有宽类型 mock。Vue Controller 在明确传入 query 时提供非空查询类型，外部 loading=false 不再掩盖查询加载状态。
+
+  Vue 表格重新绑定时恢复存续查询的筛选与排序条件，避免手动查询和空筛选被替换实例的旧状态覆盖；配置注入沿用上级来源并减少无用默认引用。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.15
+
 ## 0.42.14
 
 ### Patch Changes

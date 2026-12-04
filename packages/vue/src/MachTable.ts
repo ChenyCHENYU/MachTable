@@ -13,10 +13,13 @@ import {
   type ResolvedMachTableGridOptions
 } from "./configuration";
 import { createVueSlotEnhancer } from "./slots";
+import type { VueColumnDefinition } from "./columns";
 
-type AdapterOnlyGridOption = "className" | "ariaLabel" | "ariaLabelledBy" | "ariaDescribedBy";
+type AdapterOnlyGridOption = "columnDefs" | "className" | "ariaLabel" | "ariaLabelledBy" | "ariaDescribedBy";
 
 export type MachTableVueProps<TData = any> = Omit<GridOptions<TData>, AdapterOnlyGridOption> & {
+  /** Vue columns retain typed row-first renderers, including nested column groups. */
+  columnDefs?: VueColumnDefinition<TData>[] | null;
   /** Named application preset(s). Explicit table props still win. */
   preset?: MachTablePresetSelection;
   /** CSS class applied to the Vue host element. */
@@ -78,6 +81,7 @@ const MachTableImpl = defineComponent({
       Object.assign(currentSlots, slots);
     });
     let lastResolution: ResolvedMachTableGridOptions<any> | null = null;
+    let lastOptions: GridOptions<any> | null = null;
     const reportedWarnings = new Set<string>();
 
     const collectOptions = (): GridOptions<any> => {
@@ -98,23 +102,9 @@ const MachTableImpl = defineComponent({
           else console.warn(warning.message);
         }
       );
-      const enhancedOptions = enhanceVueSlots(resolution.options);
-      lastResolution = {
-        options: enhancedOptions,
-        explain: (key) => {
-          const explanation = resolution.explain(key);
-          if (key === "columnDefs" && enhancedOptions.columnDefs !== resolution.options.columnDefs) {
-            return {
-              key,
-              value: enhancedOptions.columnDefs,
-              source: "Vue slots",
-              layers: [...explanation.layers, { name: "Vue slots", value: enhancedOptions.columnDefs }]
-            };
-          }
-          return explanation;
-        }
-      };
-      return enhancedOptions;
+      lastResolution = resolution;
+      lastOptions = enhanceVueSlots(resolution.options);
+      return lastOptions;
     };
 
     onMounted(() => {
@@ -125,7 +115,7 @@ const MachTableImpl = defineComponent({
       for (const type of EVENT_TYPES) {
         const handlerName = "on" + type.charAt(0).toUpperCase() + type.slice(1);
         options[handlerName] = (event: unknown) => {
-          const defaultHandler = (lastResolution?.options as Record<string, unknown> | undefined)?.[handlerName];
+          const defaultHandler = (lastOptions as Record<string, unknown> | null)?.[handlerName];
           try {
             if (typeof defaultHandler === "function") {
               (defaultHandler as (value: unknown) => void)(event);
@@ -167,9 +157,21 @@ const MachTableImpl = defineComponent({
 
     expose({
       getApi: (): GridApi | null => api,
-      getResolvedConfig: (): GridOptions<any> => lastResolution?.options ?? collectOptions(),
-      explainOption: (key: keyof GridOptions<any> | string): MachTableOptionExplanation =>
-        (lastResolution ?? resolveMachTableGridOptions(config.value, props.preset, {})).explain(key)
+      getResolvedConfig: (): GridOptions<any> => lastOptions ?? collectOptions(),
+      explainOption: (key: keyof GridOptions<any> | string): MachTableOptionExplanation => {
+        // Diagnostics are requested explicitly; collecting reactive options needs
+        // no additional wrapper object or explanation closure on each update.
+        const explanation = (lastResolution ?? resolveMachTableGridOptions(config.value, props.preset, {})).explain(key);
+        if (key === "columnDefs" && lastOptions && lastOptions.columnDefs !== lastResolution?.options.columnDefs) {
+          return {
+            key,
+            value: lastOptions.columnDefs,
+            source: "Vue slots",
+            layers: [...explanation.layers, { name: "Vue slots", value: lastOptions.columnDefs }]
+          };
+        }
+        return explanation;
+      }
     });
 
     return () => h("div", {

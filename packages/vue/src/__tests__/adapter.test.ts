@@ -10,10 +10,12 @@ import {
 } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ColumnFilter } from "@agile-team/mach-table";
+import { createColumnHelper as coreCreateColumnHelper } from "@agile-team/mach-table";
 import { vueCellRenderer } from "../adapters";
 import { createElementPlusEditors, vueCellEditor } from "../editors";
 import DefaultPlugin, {
   createGrid,
+  createColumnHelper,
   DEFAULT_LOCALE,
   defineVueColumns,
   defineVueTableConfig,
@@ -530,16 +532,20 @@ describe("Vue adapter", () => {
       status: "pending" | "done";
     }
     const rows = ref<Row[]>([{ id: 1, status: "pending" }]);
+    const column = createColumnHelper<Row>();
+    expect(createColumnHelper).toBe(coreCreateColumnHelper);
     const columns = defineVueColumns<Row>([
-      {
-        field: "status",
-        render: (row, index, params) =>
-          h(
-            "span",
-            { class: `render-status render-status--${row.status}` },
-            `${index}:${params.value}`,
-          ),
-      },
+      column.group({
+        headerName: "State",
+        children: [column.accessor("status", {
+          render: (row, index, params) =>
+            h(
+              "span",
+              { class: `render-status render-status--${row.status}` },
+              `${index}:${params.value}`,
+            ),
+        })],
+      }),
     ]);
     const host = document.createElement("div");
     document.body.appendChild(host);

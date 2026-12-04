@@ -137,7 +137,7 @@ pnpm test:stability
 | Core ESM | 94.5625 KiB (96832 bytes) |
 | Optional Worker | 8 KiB (8192 bytes) |
 | Optional business policies (Core + adapters) | 2 KiB (2048 bytes) |
-| Vue ESM artifacts | 11.25 KiB (11520 bytes) |
+| Vue ESM artifacts | 11.28125 KiB (11552 bytes) |
 | React ESM artifacts | 8 KiB (8192 bytes) |
 | Optional XLSX bridge | 3 KiB (3072 bytes) |
 | Core CSS | 8.578125 KiB (8784 bytes) |
