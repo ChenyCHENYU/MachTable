@@ -1065,6 +1065,7 @@ describe("Vue adapter", () => {
         startCell: vi.fn(),
       },
       rows: { getById: vi.fn(() => null) },
+      pagination: { getPage: () => 1 },
       view: { scrollToRow: vi.fn() },
     };
     const table = { api: shallowRef<any>(api) } as UseMachTableReturn<any>;
