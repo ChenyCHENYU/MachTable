@@ -54,6 +54,7 @@ describe("React B-side workflows", () => {
         startCell: vi.fn(() => true)
       },
       rows: { getById: vi.fn().mockReturnValue(node), getAt: vi.fn().mockReturnValue(node) },
+      pagination: { getPage: () => 1 },
       view: { scrollToRow: vi.fn() }
     };
     const table = {
