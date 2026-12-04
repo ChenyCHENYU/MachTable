@@ -120,6 +120,7 @@ interface GridBatchSaveResult<T> {
 | `filtering.getAdvancedModel()` / `setAdvancedModel(model)` | 可序列化高级过滤 AST |
 | `filtering.getQuickText()` / `setQuickText(text)` | 全局快速搜索 |
 | `filtering.isPresent(colId?)` | 指定列或全局是否存在过滤 |
+| `filtering.clear()` | 一次清空列筛选、高级筛选和快速搜索，原本为空时不发送筛选变更 |
 | `sorting.getModel()` / `setModel(model)` | 排序模型 |
 
 ## `api.pagination`

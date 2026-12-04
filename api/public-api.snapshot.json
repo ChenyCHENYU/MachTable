@@ -387,6 +387,7 @@
         "GRID_OPTION_KEYS",
         "GRID_OPTION_META",
         "GridInputCell",
+        "GridRowRevealOptions",
         "MachTableOptionExplanation",
         "ResolvedMachTableConfig",
         "ResolvedMachTableGridOptions",
@@ -2364,6 +2365,7 @@
       "resetPerformance(): void;"
     ],
     "GridFilteringApi": [
+      "clear(): void;",
       "getAdvancedModel(): AdvancedFilterModel | null;",
       "getModel(): FilterModel;",
       "getQuickText(): string | null;",

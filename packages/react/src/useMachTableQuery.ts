@@ -337,9 +337,7 @@ export function useMachTableQuery<
     suppressGrid.current = true;
     try {
       apiRef.current?.sorting.setModel(null);
-      apiRef.current?.filtering.setModel(null);
-      apiRef.current?.filtering.setAdvancedModel(null);
-      apiRef.current?.filtering.setQuickText(null);
+      apiRef.current?.filtering.clear();
     }
     finally { suppressGrid.current = false; }
     await load();

@@ -241,6 +241,8 @@ export interface GridFilteringApi {
   getQuickText(): string | null;
   setQuickText(text: string | null | undefined): void;
   isPresent(colId?: string): boolean;
+  /** Clear column, advanced and quick filters as a single change. */
+  clear(): void;
 }
 
 export interface GridPaginationApi {

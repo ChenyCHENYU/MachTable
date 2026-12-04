@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { createGrid, downloadFile } from "../index";
-import type { GridApi, ColDef } from "../index";
+import type { GridApi, ColDef, FilterChangedEvent } from "../index";
 
 interface Row {
   id: string;
@@ -391,6 +391,47 @@ describe("empty state", () => {
     expect(host.querySelector(".mach-empty__title")?.textContent).toBe("没有可显示的行");
     expect(host.querySelector(".mach-empty button")).toBeNull();
     api.destroy();
+  });
+
+  it("clears the three filter models together without changing sort, columns or selection", () => {
+    const host = createHost();
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name", filter: "text" }, { field: "score", filter: "number" }],
+      rowData: makeRows(3), rowKey: "id", rowSelection: "multiple"
+    });
+    try {
+      api.sorting.setModel([{ colId: "score", direction: "desc" }]);
+      api.columns.setPinned("score", "left");
+      api.selection.setById("r0", true);
+      api.filtering.setModel({ name: { type: "text", conditions: [{ match: "equals", value: "n0" }] } });
+      api.filtering.setAdvancedModel({ version: 1, root: { kind: "condition", colId: "score",
+        filter: { type: "number", conditions: [{ match: "greaterThan", value: 1 }] } } });
+      api.filtering.setQuickText("other");
+      const before = api.state.get();
+      const changed = vi.fn(({ api, filterModel, advancedFilterModel }: FilterChangedEvent<Row>) => ({
+        filterModel,
+        advancedFilterModel,
+        quickFilterText: api.filtering.getQuickText(),
+        isPresent: api.filtering.isPresent()
+      }));
+      api.on("filterChanged", changed);
+
+      api.filtering.clear();
+      api.filtering.clear();
+
+      expect(changed).toHaveBeenCalledOnce();
+      expect(changed).toHaveReturnedWith({
+        filterModel: {}, advancedFilterModel: null, quickFilterText: null, isPresent: false
+      });
+      expect(api.state.get().columns).toEqual(before.columns);
+      expect(api.sorting.getModel()).toEqual(before.sortModel);
+      expect(api.selection.getIds()).toEqual(["r0"]);
+      expect(api.rows.getCount()).toBe(3);
+      expect(api.rows.getAt(0)?.id).toBe("r2");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
   });
   it("shows built-in illustration with locale text", () => {
     const host = createHost();

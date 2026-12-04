@@ -15,7 +15,7 @@ import type {
   SaveChangesHandler
 } from "@agile-team/mach-table";
 import { resolveSaveConflict } from "@agile-team/mach-table";
-import { revealGridRow } from "@agile-team/mach-table/adapter";
+import { revealGridRow, type GridRowRevealOptions } from "@agile-team/mach-table/adapter";
 import type { UseMachTableReturn } from "./useMachTable";
 
 export interface UseMachTableEditingOptions<TData = any> {
@@ -43,7 +43,7 @@ export interface UseMachTableEditingReturn<TData = any> {
   rollback(rowIds?: readonly string[]): boolean;
   markSaved(rowIds?: readonly string[]): void;
   /** Reveals a loaded row across client pages; filtered/unavailable rows return false. */
-  reveal(rowId: string, colId?: string, edit?: boolean): boolean;
+  reveal(rowId: string, columnOrOptions?: string | GridRowRevealOptions, edit?: boolean): boolean;
   refresh(): void;
 }
 
@@ -161,8 +161,8 @@ export function useMachTableEditing<TData = any>(
     table.api.value?.editing.markSaved(rowIds);
     refresh();
   };
-  const reveal = (rowId: string, colId?: string, edit = false): boolean =>
-    revealGridRow(() => table.api.value, rowId, colId, edit);
+  const reveal: UseMachTableEditingReturn<TData>["reveal"] = (rowId, columnOrOptions, edit) =>
+    revealGridRow(() => table.api.value, rowId, columnOrOptions, edit);
 
   const onBeforeUnload = (event: BeforeUnloadEvent): string | undefined => {
     if (!dirty.value) return undefined;

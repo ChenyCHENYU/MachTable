@@ -9,6 +9,7 @@ import {
   type GlobalComponents,
 } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ColumnFilter } from "@agile-team/mach-table";
 import { vueCellRenderer } from "../adapters";
 import { createElementPlusEditors, vueCellEditor } from "../editors";
 import DefaultPlugin, {
@@ -1902,7 +1903,7 @@ describe("Vue adapter", () => {
       rows: [{ id: quickFilterText ?? "1" }], total: 50,
     }));
     const quickFilterText = ref<string | null>("seed");
-    const columnDefs = [{ field: "id" }];
+    const columnDefs = [{ field: "id", filter: "text" as const }];
     const host = document.createElement("div");
     let controller!: UseMachTableControllerReturn<{ id: string }>;
     const app = createApp(defineComponent({
@@ -1944,11 +1945,31 @@ describe("Vue adapter", () => {
     controller.table.api.value?.filtering.setQuickText("api");
     await nextTick();
     assertSearch("api");
+
+    const filtering = controller.table.api.value!.filtering;
+    const condition: ColumnFilter = { type: "text", conditions: [{ match: "equals", value: "matching" }] };
+    filtering.setModel({ id: condition });
+    filtering.setAdvancedModel({ version: 1, root: { kind: "condition", colId: "id", filter: condition } });
+    await nextTick();
+    expect(controller.query?.advancedFilterModel.value).not.toBeNull();
+    const beforeClear = request.mock.calls.length;
+    filtering.clear();
+    filtering.clear();
+    await nextTick();
+    assertSearch(null);
+    expect(controller.query?.filterModel.value).toEqual({});
+    expect(controller.query?.advancedFilterModel.value).toBeNull();
+    expect(request.mock.calls.slice(beforeClear)).toEqual([[expect.objectContaining({
+      filterModel: {}, advancedFilterModel: null, quickFilterText: null
+    })]]);
+
+    filtering.setQuickText("reset");
+    await nextTick();
     await controller.query?.reset();
     await nextTick();
     assertSearch(null);
     expect(request.mock.calls.map(([params]) => params.quickFilterText)).toEqual([
-      "seed", "typed", "command", "api", null,
+      "seed", "typed", "command", "api", "api", "api", null, "reset", null,
     ]);
     app.unmount();
   });

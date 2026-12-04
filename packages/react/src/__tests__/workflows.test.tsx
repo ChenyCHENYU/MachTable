@@ -1,7 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GridApi, GridChange, MachTableCommands, SaveChangesHandler } from "@agile-team/mach-table";
+import type { ColumnFilter, GridApi, GridChange, MachTableCommands, SaveChangesHandler } from "@agile-team/mach-table";
 import { MachTable } from "../MachTable";
 import { MachTableToolbar } from "../MachTableToolbar";
 import { useMachTableController, type UseMachTableControllerReturn } from "../useMachTableController";
@@ -273,7 +273,7 @@ describe("React B-side workflows", () => {
       rows: [{ id: quickFilterText ?? "1" }], total: 50,
     }));
     const criteria = {};
-    const columnDefs = [{ field: "id" }];
+    const columnDefs = [{ field: "id", filter: "text" as const }];
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -302,10 +302,31 @@ describe("React B-side workflows", () => {
     assertSearch("command");
     await act(async () => controller.table.apiRef.current?.filtering.setQuickText("api"));
     assertSearch("api");
+
+    const filtering = controller.table.apiRef.current!.filtering;
+    const condition: ColumnFilter = { type: "text", conditions: [{ match: "equals", value: "matching" }] };
+    await act(async () => {
+      filtering.setModel({ id: condition });
+      filtering.setAdvancedModel({ version: 1, root: { kind: "condition", colId: "id", filter: condition } });
+    });
+    expect(controller.query?.advancedFilterModel).not.toBeNull();
+    const beforeClear = request.mock.calls.length;
+    await act(async () => {
+      filtering.clear();
+      filtering.clear();
+    });
+    assertSearch(null);
+    expect(controller.query?.filterModel).toEqual({});
+    expect(controller.query?.advancedFilterModel).toBeNull();
+    expect(request.mock.calls.slice(beforeClear)).toEqual([[expect.objectContaining({
+      filterModel: {}, advancedFilterModel: null, quickFilterText: null
+    })]]);
+
+    await act(async () => filtering.setQuickText("reset"));
     await act(async () => controller.query?.reset());
     assertSearch(null);
     expect(request.mock.calls.map(([params]) => params.quickFilterText)).toEqual([
-      "seed", "typed", "command", "api", null,
+      "seed", "typed", "command", "api", "api", "api", null, "reset", null,
     ]);
     await act(async () => root.unmount());
   });
@@ -607,7 +628,7 @@ describe("React B-side workflows", () => {
     act(() => query!.bindings.onFilterChanged?.({
       filterModel: { id: { type: "contains", filter: "1" } },
       api: {
-        filtering: { getQuickText: () => null, setQuickText: vi.fn(), setModel: vi.fn(), setAdvancedModel: vi.fn() },
+        filtering: { getQuickText: () => null, setQuickText: vi.fn(), clear: vi.fn() },
         sorting: { setModel: vi.fn() },
         selection: { clear: vi.fn(), setRows: vi.fn() },
         isDestroyed: () => false
