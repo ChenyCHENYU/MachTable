@@ -292,9 +292,7 @@ export function useMachTableQuery<
       quickFilterText.value = null;
       selection.state.clearSelection();
       api?.sorting.setModel(null);
-      api?.filtering.setModel(null);
-      api?.filtering.setAdvancedModel(null);
-      api?.filtering.setQuickText(null);
+      api?.filtering.clear();
       // Vue's criteria watchers flush asynchronously. Keep them suppressed so
       // reset owns the single deterministic request below.
       await nextTick();

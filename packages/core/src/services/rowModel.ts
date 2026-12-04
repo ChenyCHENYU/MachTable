@@ -1334,7 +1334,8 @@ export class RowModel<TData = any> {
     const next = normalizeFinite(size, 1, true);
     const options = this.core.gridOptions;
     if (next === undefined || next === options.paginationPageSize) return;
-    options.paginationPage = pageAtSize(options.paginationPage, options.paginationPageSize, next);
+    options.paginationPage = options.paginationVariant === "numbered" ? 1
+      : pageAtSize(options.paginationPage, options.paginationPageSize, next);
     options.paginationPageSize = next;
     this.refreshPagination();
     this.emitPaginationChanged();

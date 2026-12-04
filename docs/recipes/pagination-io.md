@@ -24,17 +24,26 @@ createGrid(host, {
 });
 ```
 
-行为语义（均按你的习惯设计）：
+## 经典与编号分页
+
+两种模式的总条数都在左侧。默认经典模式保留首页、上一页、「第 n / N 页」、下一页和末页。宽表可使用编号模式，在右侧显示可点击的数字页码、每页条数和跳页。省略号可以跳到相邻的隐藏页，页码数量始终有上限。
+
+```ts
+const numberedPagination = { variant: "numbered", pageSize: 10 } as const;
+const classicPagination = { variant: "classic" } as const;
+```
+
+单表分页配置可以覆盖应用或场景默认值。两种模式都可配置总条数、页长选择器和跳页。编号模式默认在至少两页时显示跳页，经典模式默认关闭。动态切换样式保留当前页和每页条数。
 
 | 规则 | 行为 |
 | --- | --- |
 | 默认 | **开启**（客户端模式）；`datasource` 无限滚动模式自动关闭 |
 | 无数据 | 分页条自动隐藏 |
 | 单页数据 | 分页条正常显示（翻页按钮禁用）；`pagination: false` 完全关闭 |
-| 翻页 | « ‹ 第 1 / 3 页 › »，边界自动禁用；翻页回到页首 |
-| 每页条数 | 切换后保持首个可见行所在页 |
+| 翻页 | 经典模式使用首末页按钮，编号模式直接选页。到达边界时禁用对应的翻页按钮，翻页回到页首 |
+| 每页条数 | 编号模式回到第 1 页，经典模式保留原页首条记录所在页 |
 | 跳到指定页 | 录入页码后按 Enter 或点击确认按钮，Esc 恢复当前页。非法输入不跳转，超出页数时使用最接近的页码 |
-| 过滤/排序 | 应用后页码自动收敛（超出时回到第 1 页） |
+| 过滤/排序 | 应用后页码自动收敛到有效范围 |
 | 序号列 | 跨页绝对编号（第 2 页首页显示 21） |
 | CSV 导出 / 打印 | 客户端完整数据集覆盖全部本地页；服务端分页或无限数据源只包含浏览器已加载的行 |
 | 事件 | `paginationChanged: { page, pageSize, pageCount, total, source? }`，提交受控状态时 `source` 为 `"options"` |
@@ -44,6 +53,8 @@ API：`api.pagination.setPage(n)` `api.pagination.setPageSize(n)` `api.paginatio
 服务端分页可配置 `pagination: { mode: "server", page, pageSize, total, showPageJump: true }`。
 在同一次 `api.updateOptions({ rowData, pagination })` 中提交新行和分页。运行时仅修改 `showTotal` 等展示项时，当前页与每页条数会保留。
 使用 Vue 或 React 的 [远程列表控制器](/recipes/remote-query) 时，在 `useMachTableQuery` 中传 `showPageJump: true`，继续绑定原有 `bindings` 即可。客户端和服务端共用分页条，只有目标页发生变化时才由跳页控件触发分页。
+
+Vue 和 React 的远程查询会继承应用默认的分页样式。单表可以通过 `createMachTablePreset` 合并查询绑定与分页样式。请求和页码仍由查询工作流管理。
 
 ## 导出
 

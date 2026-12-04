@@ -266,4 +266,4 @@ async function save() {
 
 模板可直接绑定 `edit.dirty`、`edit.saving`、`edit.saveError`、`edit.changes`、`edit.saveIssues` 和 `edit.failedRowIds`；使用 `edit.rollback(rowIds)` 回滚，使用 `edit.reveal(rowId, colId, true)` 定位并打开失败单元格，使用 `edit.resolveConflict()` 显式接受服务端值或保留本地值。重复点击保存会被拦截，卸载时监听器自动清理。
 
-`reveal()` 按稳定行 ID 定位。客户端分页会先切到目标行所在页，再滚动和编辑。筛选隐藏、树节点未展开或尚未加载的行返回 `false`，不会清除筛选或自动请求远端页面。服务端分页仅定位当前已加载页。导航回调若同步替换数据、切换表格或改变页面，身份检查未通过也返回 `false`，避免打开其他记录的编辑器。
+`reveal()` 按稳定行 ID 定位。默认将目标行滚到视口中间，也可以使用 `edit.reveal(rowId, { position: 'nearest' })` 仅在目标行超出视口时滚动。客户端分页会先切到目标行所在页，再滚动和编辑。需要在切页后使用不同的对齐方式时，可设置 `positionOnPageChange`。对象参数也支持 `colId` 和 `edit`。筛选隐藏、树节点未展开或尚未加载的行返回 `false`，不会清除筛选或自动请求远端页面。服务端分页仅定位当前已加载页。导航回调若同步替换数据、切换表格或改变页面，身份检查未通过也返回 `false`，避免打开其他记录的编辑器。

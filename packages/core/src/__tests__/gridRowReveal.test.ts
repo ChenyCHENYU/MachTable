@@ -39,6 +39,27 @@ it("reveals a never-visited client page using the current filtered sort order", 
   expect(api.rows.getAt(1)?.id).toBe("1");
 });
 
+it.each([{ override: false, scrollTop: 0 }, { override: true, scrollTop: 15 }])(
+  "uses nearest alignment on the current page and applies a page override only after navigation ($override)",
+  async ({ override, scrollTop }) => {
+    const { api, host } = await mountGrid({
+      rowData: Array.from({ length: 8 }, (_, index) => ({ id: String(index + 1), name: `row-${index + 1}` })),
+      rowHeight: 30,
+      pagination: { pageSize: 4 }
+    });
+    const viewport = host.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
+    Object.defineProperty(viewport, "clientHeight", { value: 60 });
+    const options = { position: "nearest", positionOnPageChange: override ? "middle" : undefined } as const;
+    expect(revealGridRow(() => api, "2", options)).toBe(true);
+    expect(api.pagination.getPage()).toBe(1);
+    expect(viewport.scrollTop).toBe(0);
+    expect(revealGridRow(() => api, "6", options)).toBe(true);
+    expect(api.pagination.getPage()).toBe(2);
+    expect(viewport.scrollTop).toBe(scrollTop);
+    expect(host.querySelector(".mach-editor-input")).toBeNull();
+  }
+);
+
 it("finds a newly added client row while another page is active", async () => {
   const { api } = await mountGrid();
   api.pagination.setPage(2);

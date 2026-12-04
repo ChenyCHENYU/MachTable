@@ -70,7 +70,9 @@ api.destroy();
 
 公共命令按 `rows`、`columns`、`selection`、`editing`、`filtering`、`sorting`、`pagination`、`hierarchy`、`view`、`state`、`io`、`diagnostics` 划分。完整签名见 [GridApi](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/api/grid-api.md)。
 
-使用 `pagination: { showPageJump: true }` 可直接跳到指定页。可配置 `selectOnRowClick: false`，让点行定位和复选框勾选互相独立。
+分页总数统一靠左，默认 `classic` 保留首页、上一页、下一页和末页；`pagination: { variant: "numbered" }` 提供最多七槽的数字页码与省略号跳转，默认显示跳页输入框，可用 `showPageJump: false` 关闭。切换样式保留当前页和页长。见[分页配置](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/recipes/pagination-io.md)。
+
+可配置 `selectOnRowClick: false`，让点行定位和复选框勾选互相独立。
 
 大型本地数据 Worker 使用独立入口：
 

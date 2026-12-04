@@ -1,5 +1,22 @@
 # @agile-team/mach-table-vue
 
+## 0.42.14
+
+### Patch Changes
+
+- 新增 `api.filtering.clear()`，一次清除列筛选、高级筛选和快速搜索，并合并筛选事件与远程查询。
+
+  Vue 和 React 的 `reveal()` 支持指定同页及跨页的滚动位置。旧调用方式与默认居中行为保持兼容。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.14
+
+## 0.42.13
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.13
+
 ## 0.42.12
 
 ### Patch Changes

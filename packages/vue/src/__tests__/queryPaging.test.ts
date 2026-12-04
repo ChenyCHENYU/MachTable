@@ -1,8 +1,9 @@
-import { effectScope, nextTick, ref, watch } from "vue";
+import { createApp, defineComponent, effectScope, h, nextTick, ref, watch } from "vue";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { GridApi, PaginationChangedEvent, SortChangedEvent } from "@agile-team/mach-table";
 import { useMachTableQuery, type MachTablePageResult, type UseMachTableQueryOptions } from "../useMachTableQuery";
 import { useMachTableController } from "../useMachTableController";
+import { MachTable, provideMachTableConfig } from "../index";
 
 type Row = { id: string };
 const disposers: (() => void)[] = [];
@@ -29,6 +30,39 @@ function setup(options: Partial<UseMachTableQueryOptions<Row, { status: string }
 }
 
 describe("Vue remote page recovery", () => {
+  it("inherits the pager style, requests each user change once and restores classic without fetching", async () => {
+    const variant = ref<"classic" | "numbered">("numbered");
+    const request = vi.fn(async ({ page, pageSize }: { page: number; pageSize: number }) => ({
+      rows: [{ id: `${page}-${pageSize}` }], total: 95
+    }));
+    const host = document.body.appendChild(document.createElement("div"));
+    const app = createApp(defineComponent({ setup() {
+      provideMachTableConfig(() => ({ defaults: { pagination: { variant: variant.value } } }));
+      const remote = useMachTableQuery({ query: {}, request, rowKey: "id", initialPage: 3, pageSize: 10 });
+      return () => h(MachTable, { ...remote.bindings.value, columnDefs: [{ field: "id" }] });
+    } }));
+    app.mount(host);
+    disposers.push(() => { app.unmount(); host.remove(); });
+
+    await vi.waitFor(() => expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("3"));
+    expect(request.mock.calls.map(([{ page, pageSize }]) => [page, pageSize])).toEqual([[3, 10]]);
+    host.querySelector<HTMLButtonElement>(".mach-pagination-next")!.click();
+    await vi.waitFor(() => expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("4"));
+
+    const size = host.querySelector<HTMLSelectElement>(".mach-pagination-size")!;
+    size.value = "20";
+    size.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("1"));
+
+    variant.value = "classic";
+    await vi.waitFor(() => {
+      const caption = host.querySelector<HTMLElement>(".mach-pagination-page");
+      expect(caption?.hidden).toBe(false);
+      expect(caption?.textContent).toContain("1 / 5");
+    });
+    expect(request.mock.calls.map(([{ page, pageSize }]) => [page, pageSize])).toEqual([[3, 10], [4, 10], [1, 20]]);
+  });
+
   it("starts on the configured first page and preserves remote controller display and event settings", async () => {
     const scope = effectScope();
     disposers.push(() => scope.stop());

@@ -109,7 +109,7 @@ rowKey: (row) => `${row.tenantId}:${row.id}`
 
 | 配置 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `pagination` | `boolean \| PaginationConfig` | `true` | 默认客户端分页，每页 20 条。`false` 关闭，`datasource` 无限模式自动关闭。`showPageJump: true` 在至少两页时显示跳页 |
+| `pagination` | `boolean \| PaginationConfig` | `true` | 默认客户端分页，每页 20 条。`variant: "numbered"` 启用数字页码，默认 `"classic"`。`false` 或 `datasource` 无限模式关闭分页 |
 | `datasource` | `GridDatasource<T>` | — | 无限/随机访问数据源 |
 | `datasourceMode` | `"sequential" \| "block"` | `"sequential"` | 顺序追加或随机块模型 |
 | `blockSize` | `number` | `100` | 每块行数 |

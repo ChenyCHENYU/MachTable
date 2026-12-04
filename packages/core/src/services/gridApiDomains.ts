@@ -122,7 +122,15 @@ export function createGridFilteringApi<TData>(api: GridApiImpl<TData>, core: Gri
     setQuickText: (text) => api.setQuickFilter(text),
     isPresent: (colId) => colId == null
       ? core.rowModel.isFilterPresent()
-      : hasOwnOption(core.rowModel.getFilterModel(), colId)
+      : hasOwnOption(core.rowModel.getFilterModel(), colId),
+    clear: () => {
+      if (core.isDisposed() || !core.rowModel.isFilterPresent()) return;
+      core.rowModel.setFilterModel(null);
+      core.rowModel.setAdvancedFilterModel(null);
+      core.rowModel.setQuickFilter(null);
+      core.gridOptions.quickFilterText = null;
+      core.applyFilterModel();
+    }
   };
 }
 

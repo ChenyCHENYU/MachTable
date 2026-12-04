@@ -240,7 +240,7 @@ class ChangeReview<TData> implements WorkbenchHandle {
 
   private locate(rowId: string, colId: string): void {
     const { api } = this.options;
-    const index = revealGridRowIndex(api, rowId, () => !this.destroyed, "nearest");
+    const index = revealGridRowIndex(api, rowId, () => !this.destroyed, () => "nearest");
     if (index < 0) {
       if (!this.destroyed) this.panel.status.textContent = "记录未在当前视图，请调整筛选或分页。";
       return;

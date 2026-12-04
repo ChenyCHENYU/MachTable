@@ -42,7 +42,14 @@ function onSelectionChanged(event: SelectionChangedEvent<Order>) {
     :row-data="rows"
     row-key="id"
     row-selection="multiple"
+    :pagination="{ variant: 'numbered' }"
     @selection-changed="onSelectionChanged"
   />
-  <MachTable ref="exposed" :column-defs="columns" :row-data="rows" row-key="id" />
+  <MachTable
+    ref="exposed"
+    :column-defs="columns"
+    :row-data="rows"
+    row-key="id"
+    :pagination="{ variant: 'classic' }"
+  />
 </template>

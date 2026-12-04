@@ -277,6 +277,8 @@ Vue 全局插件可直接 `app.use(MachTablePlugin)`，有配置才传第二个�
 
 `size: "compact"` 的默认行高和表头高度是 30px 和 34px。自定义尺寸用 `rowHeight` 与 `headerHeight`。项目可通过 `--mach-*` CSS 变量调整主题，在 Vue 用 `grid-class-name`、React 用 `gridClassName` 将覆盖限定到单表。详见[主题与密度](./docs/advanced/theming.md)。
 
+分页总条数靠左。`pagination: { variant: "numbered" }` 启用可点击的数字页码，`variant: "classic"` 使用经典分页。详见[分页配置](./docs/recipes/pagination-io.md#经典与编号分页)。
+
 全局 `defaultPreset: false` 或单表 `preset={false}`（Vue 为 `:preset="false"`）可退出默认场景。场景切换会回退高度、分页与工具默认值，不额外清空业务排序、筛选或选择；改变列配置仍遵循原来的编辑器重建规则，应先保存或放弃未提交草稿。只读呈现不替代业务权限校验。
 
 `rowData`、`columnDefs`、请求状态、初始状态和 `persistence` 属于具体实例，不进入公共 defaults/preset。共享 `components`、`columnTypes` 使用配置对象顶层字段。详见[场景与配置](./docs/guide/configuration.md)。

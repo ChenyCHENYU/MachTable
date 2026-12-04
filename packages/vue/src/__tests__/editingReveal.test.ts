@@ -40,7 +40,7 @@ it("reveals a changed client row on its own page before opening its editor", asy
   await api.editing.stop();
   api.pagination.setPage(2);
 
-  expect(editing.reveal("1", "name", true)).toBe(true);
+  expect(editing.reveal("1", { colId: "name", edit: true, position: "nearest" })).toBe(true);
   expect(api.pagination.getPage()).toBe(1);
   const input = host.querySelector<HTMLInputElement>(".mach-editor-input")!;
   expect(input.value).toBe("changed-row-1");

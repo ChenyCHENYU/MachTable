@@ -864,11 +864,7 @@ export class GridCore<TData = any> {
       reset.type = "button";
       reset.textContent = resetText;
       reset.onclick = () => {
-        this.rowModel.setFilterModel({});
-        this.rowModel.setAdvancedFilterModel(null);
-        this.rowModel.setQuickFilter(null);
-        this.gridOptions.quickFilterText = null;
-        this.applyFilterModel();
+        this.api.filtering.clear();
         this.skeleton.root.focus({ preventScroll: true });
       };
       empty.append(reset);

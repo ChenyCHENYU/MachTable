@@ -2,6 +2,7 @@ import type { GridCore } from "../core/gridCore";
 import { el, textButton } from "../lib/dom";
 import { formatText, formatTwo } from "../lib/locale";
 import { createSelectControl, type SelectControl } from "../lib/selectControl";
+import { paginationWindow } from "../lib/paginationWindow";
 
 type PaginationContext = Pick<
   GridCore<any>,
@@ -20,6 +21,8 @@ export class PaginationBar {
   private barEl: HTMLElement | null = null;
   private totalEl: HTMLElement | null = null;
   private pageEl: HTMLElement | null = null;
+  private numberedEl: HTMLElement | null = null;
+  private numberedKey = "";
   private sizeControl: SelectControl | null = null;
   private navigation: readonly [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement, HTMLButtonElement] | null = null;
   private jumpInput: HTMLInputElement | null = null;
@@ -34,13 +37,16 @@ export class PaginationBar {
 
     this.totalEl = el("span", "mach-pagination-total");
     this.pageEl = el("span", "mach-pagination-page");
+    this.numberedEl = el("span", "mach-pagination-numbers");
     const rm = this.core.rowModel;
     const first = navigationButton(this.core.getLocaleText("pageFirst"), "«", () => rm.setPage(1), "first");
     const prev = navigationButton(this.core.getLocaleText("pagePrev"), "‹", () => rm.setPage(rm.getCurrentPage() - 1), "prev");
     const next = navigationButton(this.core.getLocaleText("pageNext"), "›", () => rm.setPage(rm.getCurrentPage() + 1), "next");
     const last = navigationButton(this.core.getLocaleText("pageLast"), "»", () => rm.setPage(rm.getPageCount()), "last");
     this.navigation = [first, prev, next, last];
-    this.barEl.append(this.totalEl, first, prev, this.pageEl, next, last);
+    const navigation = el("div", "mach-pagination-navigation");
+    navigation.append(first, prev, this.pageEl, this.numberedEl, next, last);
+    this.barEl.append(this.totalEl, navigation);
 
     this.core.skeleton.root.appendChild(this.barEl);
     this.offs.push(
@@ -75,7 +81,9 @@ export class PaginationBar {
     return input;
   }
 
-  private refreshJumpInput(page: number, enabled: boolean): void {
+  private refreshJumpInput(page: number, pageCount: number): void {
+    const options = this.core.gridOptions;
+    const enabled = pageCount > 1 && (options.paginationShowPageJump ?? options.paginationVariant === "numbered");
     if (!enabled) {
       this.jumpInput?.parentElement?.remove();
       this.jumpInput = null;
@@ -112,6 +120,10 @@ export class PaginationBar {
 
   rebuild(): void {
     if (!this.barEl) return;
+    const numbered = this.core.gridOptions.paginationVariant === "numbered";
+    if (this.navigation) this.navigation[0].hidden = this.navigation[3].hidden = numbered;
+    if (this.pageEl) this.pageEl.hidden = numbered;
+    if (this.numberedEl) this.numberedEl.hidden = !numbered;
     if (this.totalEl) this.totalEl.hidden = !this.core.gridOptions.paginationShowTotal;
     this.buildSizeOptions();
     this.refresh();
@@ -129,6 +141,42 @@ export class PaginationBar {
     }
   }
 
+  private createNumberButton(): HTMLButtonElement {
+    const button = navigationButton("", "", () => {
+      const retainFocus = document.activeElement === button;
+      this.core.rowModel.setPage(Number(button.dataset.page));
+      // Reused slots can become a different page when the visible window moves.
+      if (retainFocus && document.activeElement === button) {
+        this.numberedEl?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
+      }
+    }, "number");
+    return button;
+  }
+
+  private refreshNumberedPages(page: number, pageCount: number): void {
+    const container = this.numberedEl;
+    if (!container) return;
+    const jumpLabel = this.core.getLocaleText("pageJump");
+    const key = `${page}:${pageCount}:${jumpLabel}`;
+    if (this.numberedKey === key) return;
+    this.numberedKey = key;
+    const items = paginationWindow(page, pageCount);
+    while (container.children.length > items.length) container.lastElementChild!.remove();
+    items.forEach((item, index) => {
+      const button = container.children[index] as HTMLButtonElement | undefined ?? this.createNumberButton();
+      const number = typeof item === "number";
+      const target = number ? item : item.jumpTo;
+      const label = `${jumpLabel} ${target}`;
+      this.setText(button, number ? String(target) : "…");
+      button.dataset.page = String(target);
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      if (number && target === page) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+      if (!button.parentElement) container.appendChild(button);
+    });
+  }
+
   refresh(): void {
     if (!this.barEl || this.core.isDisposed()) return;
     const rm = this.core.rowModel;
@@ -138,14 +186,15 @@ export class PaginationBar {
     this.barEl.style.display = visible ? "" : "none";
     const page = rm.getCurrentPage();
     const pageCount = visible ? rm.getPageCount() : 1;
-    const showJump = pageCount > 1 && this.core.gridOptions.paginationShowPageJump;
-    if (showJump || this.jumpInput) this.refreshJumpInput(page, showJump);
+    const numbered = this.core.gridOptions.paginationVariant === "numbered";
+    this.refreshJumpInput(page, pageCount);
     if (!visible) return;
 
     if (this.totalEl && this.core.gridOptions.paginationShowTotal) {
       this.setText(this.totalEl, formatText(this.core.getLocaleText("paginationTotal"), total));
     }
     this.setText(this.pageEl, formatTwo(this.core.getLocaleText("paginationPage"), page, pageCount));
+    if (numbered) this.refreshNumberedPages(page, pageCount);
     this.refreshNavigation(page, pageCount);
     const sizeControl = this.sizeControl;
     if (sizeControl && Number(sizeControl.native.value) !== this.core.gridOptions.paginationPageSize) {
@@ -160,6 +209,8 @@ export class PaginationBar {
     this.sizeControl?.destroy();
     this.sizeControl = null;
     this.navigation = null;
+    this.numberedEl = null;
+    this.numberedKey = "";
     this.jumpInput = null;
     this.barEl?.remove();
     this.barEl = null;
