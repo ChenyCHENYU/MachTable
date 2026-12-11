@@ -169,6 +169,81 @@ describe("server-owned route paging", () => {
     store.dispose();
   });
 
+  it.each([0, 1])("keeps a shared block loading and reusable after consumer %i cancels", async cancelled => {
+    const response = deferred<ServerSideResult<Order>>();
+    const getRows = vi.fn(() => response.promise);
+    const { store } = server({ getRows });
+    const callers = [new AbortController(), new AbortController()];
+    const loads = callers.map(caller => store.load([], 0, caller.signal));
+    callers[cancelled].abort();
+    await expect(loads[cancelled]).rejects.toMatchObject({ name: "AbortError" });
+    expect(store.getSnapshot().routes[0]).toMatchObject({ loading: true, error: null });
+    response.resolve({ rows: [{ id: "A", groupKey: "A", data: { name: "A", amount: 5 } }], rowCount: 1, revision: "1" });
+    await loads[1 - cancelled];
+    expect(store.getSnapshot()).toMatchObject({ revision: 1, rows: [{ id: "A" }], routes: [{ loading: false }] });
+    await store.load([], 0);
+    expect(getRows).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().cachedBlockCount).toBe(1);
+    expect(store.getSnapshot().rows.map(row => row.id)).toEqual(["A"]);
+    await store.refresh();
+    expect(getRows).toHaveBeenCalledTimes(2);
+    store.dispose();
+  });
+
+  it("projects a shared page only once and reports its transport error only once", async () => {
+    const onError = vi.fn();
+    const { store, calls, result } = server({ onError, getRows: async request => {
+      calls.push(request);
+      if (request.startRow) throw new Error("page offline");
+      return result(request);
+    } });
+    const notified = vi.fn();
+    store.subscribe(notified);
+    const first = store.load(), second = store.load();
+    expect(notified).toHaveBeenCalledTimes(1);
+    await Promise.all([first, second]);
+    expect(store.getSnapshot()).toMatchObject({ revision: 1, rows: [{ id: "A" }, { id: "B" }] });
+    const failed = await Promise.allSettled([store.load([], 2), store.load([], 2)]);
+    expect(failed.map(outcome => outcome.status)).toEqual(["rejected", "rejected"]);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
+    store.dispose();
+  });
+
+  it("cancels the transport when every waiter leaves and allows an immediate new load", async () => {
+    const { store, calls } = server();
+    const callers = [new AbortController(), new AbortController()];
+    const pending = callers.map(caller => store.load([], 0, caller.signal));
+    const reason = new Error("view closed");
+    callers.forEach(caller => caller.abort(reason));
+    const retry = store.load();
+    for (const load of pending) await expect(load).rejects.toBe(reason);
+    await retry;
+    expect(calls).toHaveLength(1);
+    expect(store.getSnapshot()).toMatchObject({ revision: 1, routes: [{ loading: false, error: null }] });
+    store.dispose();
+  });
+
+  it("clears loading after its only caller cancels a running transport", async () => {
+    const page = deferred<ServerSideResult<Order>>();
+    const { store } = server({ getRows: () => page.promise });
+    const controller = new AbortController();
+    const pending = store.load([], 0, controller.signal);
+    await tick();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(store.getSnapshot()).toMatchObject({ rows: [], routes: [{ loading: false, error: null }] });
+    store.dispose();
+  });
+
+  it("releases the pending block if a loading subscriber immediately disposes the store", async () => {
+    const { store, calls } = server();
+    store.subscribe(() => store.dispose());
+    await expect(store.load()).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toHaveLength(0);
+    expect(store.getSnapshot().cachedBlockCount).toBe(0);
+  });
+
   it("restores nested expansion after a root refresh and bounds request concurrency", async () => {
     let active = 0; let peak = 0;
     const { store } = server({ query: { rowGroupCols: [{ colId: "region" }, { colId: "team" }] },

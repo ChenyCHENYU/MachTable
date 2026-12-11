@@ -1,4 +1,5 @@
 import { RemoteBlockCache } from "../services/remoteBlockCache";
+import { abortable, createAbortError } from "../lib/abortable";
 import { aborted, boundedInteger, normalizeQuery, pause, validOffset, validateResult, validateRoute, withAbort } from "./protocol";
 import { routeKey, rowKey, ServerSideSelectionModel, within } from "./selection";
 import { ServerSideVersionConflictError } from "./types";
@@ -11,9 +12,10 @@ interface RouteState extends ServerSideRouteSnapshot {
   generation: number;
   active: number | null;
   pending: number;
-  requestVersion: number;
+  request?: PageLoad;
 }
-interface BlockRef { index: number; key: string; route: string; start: number }
+interface BlockRef { index: number; key: string; route: string; consumers: number }
+interface PageLoad { ref: BlockRef; controller: AbortController; done: Promise<void>; consumers: number }
 
 class RouteStore<T> implements ServerSideStore<T> {
   private query: ServerSideQuery;
@@ -72,7 +74,7 @@ class RouteStore<T> implements ServerSideStore<T> {
       this.invalidateBlocks(idle[0]); this.routes.delete(idle[0]);
     }
     const state: RouteState = { route: path, startRow: 0, endRow: 0, rowCount: null,
-      revision: null, loading: false, error: null, generation: 0, active: null, pending: 0, requestVersion: 0 };
+      revision: null, loading: false, error: null, generation: 0, active: null, pending: 0 };
     this.routes.set(key, state);
     return state;
   }
@@ -107,9 +109,14 @@ class RouteStore<T> implements ServerSideStore<T> {
     const key = JSON.stringify([route, start]);
     const existing = this.blocks.get(key);
     if (existing) return existing;
-    const ref = { index: ++this.nextIndex, key, route, start };
+    const ref = { index: ++this.nextIndex, key, route, consumers: 0 };
     this.blocks.set(key, ref); this.indices.set(ref.index, ref);
     return ref;
+  }
+
+  private releaseBlock(ref: BlockRef): void {
+    ref.consumers--;
+    if (ref.consumers === 0 && !this.cache.has(ref.index)) this.onEvict(ref.index);
   }
 
   private async fetch(state: RouteState, start: number, signal: AbortSignal): Promise<ServerSideResult<T>> {
@@ -135,20 +142,39 @@ class RouteStore<T> implements ServerSideStore<T> {
 
   async load(route: readonly string[] = [], startRow = 0, signal?: AbortSignal): Promise<void> {
     this.assertLive();
+    if (signal?.aborted) throw createAbortError(signal.reason, "Block request aborted");
     this.assertLoadCapacity();
     const state = this.state(route);
     const start = Math.floor(boundedInteger(startRow, 0, Number.MAX_SAFE_INTEGER, 0) / this.blockSize) * this.blockSize;
     const ref = this.block(routeKey(state.route), start);
+    let request = state.request;
+    if (request?.ref !== ref || request.controller.signal.aborted) {
+      const controller = new AbortController();
+      const done = this.loadPage(state, ref, start, controller.signal);
+      state.request = request = { ref, controller, done, consumers: 0 };
+    }
+    this.pendingLoads++;
+    request.consumers++;
+    // Register both the transport and this waiter before notifying reentrant subscribers.
+    const done = abortable(request.done, signal, () => {
+      if (--request.consumers === 0) request.controller.abort();
+      return createAbortError(signal?.reason, "Block request aborted");
+    });
+    if (request.consumers === 1) this.emit();
+    try { await done; }
+    finally { this.pendingLoads--; }
+  }
+
+  private async loadPage(state: RouteState, ref: BlockRef, start: number, signal: AbortSignal): Promise<void> {
     const generation = this.generation;
     const routeGeneration = state.generation;
-    const ticket = ++state.requestVersion;
-    this.pendingLoads++;
+    ref.consumers++;
     state.pending++; state.loading = true; state.error = null;
-    this.retainActive(); this.emit();
+    this.retainActive();
     try {
       const response = await this.cache.load(ref.index, async innerSignal => ({ rows: [await this.fetch(state, start, innerSignal)] }), signal, 100);
-      if (!this.current(state, ref, generation, routeGeneration)) throw aborted();
-      if (ticket !== state.requestVersion) return;
+      if (signal.aborted || !this.current(state, ref, generation, routeGeneration)) throw aborted();
+      if (state.request?.controller.signal !== signal) return;
       const result = response.rows[0];
       if (state.revision != null && state.revision !== result.revision) {
         state.generation++;
@@ -162,22 +188,21 @@ class RouteStore<T> implements ServerSideStore<T> {
       this.retainActive(); this.emit(true);
       await this.restoreExpanded(state.route);
     } catch (error) {
-      if (this.currentRequest(state, generation, routeGeneration, ticket)) {
+      if (this.currentRequest(state, generation, routeGeneration, signal)) {
         state.error = (error as Error)?.name === "AbortError" ? null : error;
         this.report(error, state.route);
       }
       throw error;
     } finally {
       state.pending = Math.max(0, state.pending - 1);
-      this.pendingLoads--;
-      if (ticket === state.requestVersion) state.loading = false;
-      if (!this.cache.has(ref.index)) this.onEvict(ref.index);
+      if (state.request?.controller.signal === signal) { state.request = undefined; state.loading = false; }
+      this.releaseBlock(ref);
       if (generation === this.generation) this.emit();
     }
   }
 
-  private currentRequest(state: RouteState, generation: number, routeGeneration: number, ticket: number): boolean {
-    return !this.disposed && generation === this.generation && state.generation === routeGeneration && ticket === state.requestVersion;
+  private currentRequest(state: RouteState, generation: number, routeGeneration: number, signal: AbortSignal): boolean {
+    return !this.disposed && generation === this.generation && state.generation === routeGeneration && state.request?.controller.signal === signal;
   }
 
   async expand(route: readonly string[]): Promise<void> {

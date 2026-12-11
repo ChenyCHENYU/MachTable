@@ -70,6 +70,20 @@ interface AsyncTransactionEntry<TData> {
   aborted: boolean;
 }
 
+/** Index only requested references; repeated source objects resolve to their first loaded node. */
+function indexRequestedRows<TData>(rows: TData[], nodes: RowNode<TData>[]) {
+  const pending = new Set<TData | null>(rows);
+  const found = new Map<TData | null, RowNode<TData>>();
+  for (const node of nodes) {
+    const data = node.data;
+    if (!pending.delete(data)) continue;
+    // Reference selection uses strict equality, including for primitive rows.
+    if (!Number.isNaN(data)) found.set(data, node);
+    if (!pending.size) break;
+  }
+  return found;
+}
+
 function abortError(signal?: AbortSignal): Error {
   return createAbortError(signal?.reason, "The operation was aborted");
 }
@@ -332,21 +346,17 @@ export class GridApiImpl<TData = any> {
 
   setSelection(rows: TData[], clearOthers = true): void {
     if (this.core.isDisposed()) return;
+    const model = this.core.rowModel;
     const resolveRowId = this.core.gridOptions.resolveRowId;
-    const changes: { node: any; selected: boolean }[] = [];
+    const byData = !resolveRowId && rows.length > 1 ? indexRequestedRows(rows, model.getAllNodes()) : undefined;
+    const nodes: RowNode<TData>[] = [];
     for (const row of rows) {
       const node = resolveRowId
-        ? this.core.rowModel.getNodeById(
-            this.core.rowModel.resolveRowId(row, -1, `__missing_selection_${this.core.nextId()}`)
-          )
-        : this.core.rowModel.getAllNodes().find((n) => n.data === row);
-      if (node) changes.push({ node, selected: true });
+        ? model.getNodeById(model.resolveRowId(row, -1, `__missing_selection_${this.core.nextId()}`))
+        : byData ? byData.get(row) : model.getAllNodes().find(n => n.data === row);
+      if (node) nodes.push(node);
     }
-    if (changes.length > 0) {
-      this.core.selectionService.applySelection(changes, clearOthers);
-    } else if (clearOthers) {
-      this.core.selectionService.deselectAll();
-    }
+    if (nodes.length || clearOthers) this.core.selectionService.applySelection(nodes, true, clearOthers);
   }
 
   getVisibleSelection(): TData[] {

@@ -86,6 +86,20 @@ await table.reload({ resetPage: true });
 
 `retry()` 重放失败状态，`reset()` 清空表格排序、普通/高级/快速过滤后执行且只执行一次请求，`reload()` 始终显式请求。React 版本 API 等价；对象 query 应通过 `useMemo` 或 `queryKey` 声明变更依赖。
 
+需要等待查询结果的表单可以直接绑定 `table.submitQuery`。`query` 提供初始查询条件，输入中的表单草稿可以独立维护。
+
+```ts
+const table = useMachTableQuery({
+  query: { keyword: "" },
+  rowKey: "id",
+  request: orderApi.page
+});
+
+const searchConfig = { onSearch: table.submitQuery };
+```
+
+`submitQuery(criteria)` 将新条件应用到第一页并立即请求一次，沿用 `clearSelectionOnQueryChange`。只有该次查询的最终结果通过校验并生效才返回 `true`，空结果也算成功。查询失败、取消或被后续请求取代时返回 `false`。之后翻页、筛选和重试继续使用提交的条件，直到再次提交或外部 `query` 变化。自动和手动模式的分页及筛选行为沿用原有约定。
+
 ## 请求协议
 
 每次请求都会收到当次分页、排序和过滤状态的独立快照。普通对象、数组和日期类型的业务查询值会在请求发出前复制，末页补查复用同一份查询条件。请求层可自行转换自定义类实例等非普通值。

@@ -148,7 +148,7 @@ export class HeaderRenderer {
     this.windowOwners = owners;
     const active = owners.length > 0;
     if (active === wasActive) return;
-    bindListeners(window, active, { pointerup: this.onWindowOwnerEnd, pointercancel: this.onWindowOwnerEnd });
+    bindListeners(window, active, { pointerup: this.onWindowOwnerEnd, pointercancel: this.onWindowOwnerEnd, blur: this.onWindowOwnerEnd });
     bindListeners(this.core.skeleton.root, active, { focusout: this.onWindowOwnerEnd });
   }
 
@@ -410,17 +410,12 @@ export class HeaderRenderer {
 
   private layoutCells(leaves: readonly HeaderCell[], groups: readonly GroupCell[]): void {
     const model = this.core.columnModel;
-    for (const pane of PANES) {
-      const offsets = model.paneWidths[pane];
-      const paneStart = model.getPaneOffset(pane);
-      for (const cell of leaves) {
-        if (model.paneOf(cell.column) !== pane) continue;
-        const index = model.getFlatIndex(cell.column.id);
-        cell.el.style.width = `${cell.column.currentWidth}px`;
-        cell.el.style.left = `${offsets.offsetAt(index - paneStart)}px`;
-        cell.el.setAttribute("aria-colindex", String(index + 1));
-      }
-
+    for (const { column, el } of leaves) {
+      const pane = model.paneOf(column);
+      const index = model.getFlatIndex(column.id);
+      el.style.width = `${column.currentWidth}px`;
+      el.style.left = `${model.paneWidths[pane].offsetAt(index - model.getPaneOffset(pane))}px`;
+      el.setAttribute("aria-colindex", String(index + 1));
     }
     for (const { el, pane, first, lastExcl } of groups) {
       const offsets = model.paneWidths[pane];

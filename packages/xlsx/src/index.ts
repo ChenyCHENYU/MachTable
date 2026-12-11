@@ -82,6 +82,8 @@ export async function exportGridToXlsx<TData>(
 ): Promise<XlsxWorkbook> {
   const engine = await resolveEngine(source);
   if (api.isDestroyed()) throw new Error("[MachTable] Cannot export a destroyed grid.");
+  const writer = typeof engine.writeFileXLSX === "function" ? "writeFileXLSX" : "writeFile";
+  if (typeof engine[writer] !== "function") throw new TypeError("[MachTable] XLSX engine must expose writeFileXLSX or writeFile.");
   const matrix = api.io.exportMatrix({ ...params, target: "xlsx" });
   // Legacy string transforms remain explicit; the default matrix retains numbers, booleans and Dates.
   const rows = params.transformCell ? matrix.map((row, rowIndex) => row.map((value, columnIndex) => {
@@ -92,9 +94,7 @@ export async function exportGridToXlsx<TData>(
   const sheet = engine.utils.aoa_to_sheet(rows);
   engine.utils.book_append_sheet(workbook, sheet, safeSheetName(params.sheetName));
   const fileName = safeFileName(params.fileName);
-  if (engine.writeFileXLSX) await engine.writeFileXLSX(workbook, fileName, params.writeOptions);
-  else if (engine.writeFile) await engine.writeFile(workbook, fileName, params.writeOptions);
-  else throw new TypeError("[MachTable] XLSX engine must expose writeFileXLSX or writeFile.");
+  await engine[writer](workbook, fileName, params.writeOptions);
   return workbook;
 }
 
@@ -109,7 +109,7 @@ function readWorksheet(engine: XlsxEngine, data: unknown, params: ImportGridFrom
   const sheetName = typeof params.sheet === "number"
     ? workbook.SheetNames[params.sheet]
     : params.sheet ?? workbook.SheetNames[0];
-  if (!sheetName || !(sheetName in workbook.Sheets)) {
+  if (!sheetName || !Object.prototype.hasOwnProperty.call(workbook.Sheets, sheetName)) {
     throw new RangeError(`[MachTable] Worksheet not found: ${String(params.sheet ?? 0)}.`);
   }
   const rows = engine.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true });

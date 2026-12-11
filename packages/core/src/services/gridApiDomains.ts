@@ -87,6 +87,7 @@ export function createGridEditingApi<TData>(api: GridApiImpl<TData>, core: GridC
     startCell: (params) => api.startEditingCell(params),
     startRow: (rowIndex) => core.editingService.startRow(rowIndex),
     isRowActive: (rowIndex) => core.editingService.isRowEditing(rowIndex),
+    commit: () => core.editingService.commit(),
     stop: (options) => core.editingService.stopAsync(options?.cancel === true),
     getChanges: () => core.changeTracker.getChanges(),
     getDirtyRowIds: () => core.changeTracker.getDirtyRowIds(),

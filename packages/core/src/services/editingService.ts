@@ -266,6 +266,14 @@ export class EditingService {
     void this.stopAsync(cancel);
   }
 
+  /** Completes the edit for an external action and invalidates any earlier queued editor move. */
+  async commit(): Promise<boolean> {
+    if (this.core.isDisposed()) return false;
+    const token = ++this.startToken;
+    if (this.isEditing() && !(await this.stopAsync())) return false;
+    return token === this.startToken && !this.core.isDisposed() && !this.isEditing();
+  }
+
   stopAsync(cancel = false): Promise<boolean> {
     if (cancel) this.startToken++;
     if (this.rowEditing) return this.stopRowAsync(cancel);

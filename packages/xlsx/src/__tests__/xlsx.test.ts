@@ -120,4 +120,23 @@ describe("typed optional XLSX extension", () => {
     adapter.read = () => ({ SheetNames: ["Data"], Sheets: { Data: [] } }); await expect(importGridFromXlsx(api, adapter, {}, { sheet: "Missing" })).rejects.toThrow("Worksheet not found");
     adapter.utils.sheet_to_json = () => null as any; await expect(importGridFromXlsx(api, adapter, {})).rejects.toThrow("array of rows");
   });
+  it("rejects a missing writer before exporting data or constructing a workbook", async () => {
+    const state = grid(), adapter = engine();
+    delete adapter.writeFileXLSX;
+    const createWorkbook = vi.spyOn(adapter.utils, "book_new");
+    await expect(exportGridToXlsx(state.api, adapter)).rejects.toThrow("must expose");
+    expect(state.exportMatrix).not.toHaveBeenCalled();
+    expect(createWorkbook).not.toHaveBeenCalled();
+  });
+  it("only reads a worksheet owned by the workbook, even for a name such as constructor", async () => {
+    const state = grid(), adapter = engine(), rows = [["id"], ["001"]];
+    const decode = vi.spyOn(adapter.utils, "sheet_to_json");
+    const workbook = { SheetNames: ["Data"], Sheets: { Data: rows } };
+    await expect(importGridFromXlsx(state.api, adapter, workbook, { sheet: "constructor" })).rejects.toThrow("Worksheet not found");
+    expect(decode).not.toHaveBeenCalled();
+    expect(state.importMatrix).not.toHaveBeenCalled();
+    const named = { SheetNames: ["constructor"], Sheets: { constructor: rows } };
+    expect(await importGridFromXlsx(state.api, adapter, named, { sheet: "constructor" })).toBe(true);
+    expect(decode).toHaveBeenCalledWith(rows, { header: 1, raw: true });
+  });
 });

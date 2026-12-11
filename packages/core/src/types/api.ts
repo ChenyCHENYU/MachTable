@@ -206,6 +206,8 @@ export interface GridEditingApi<TData = any> {
   startCell(params: { rowIndex: number; colId: string; keyPress?: string }): boolean;
   startRow(rowIndex: number): boolean;
   isRowActive(rowIndex?: number): boolean;
+  /** Settle the current edit before a follow-up action. An idle grid is already ready. */
+  commit(): Promise<boolean>;
   stop(options?: { cancel?: boolean }): Promise<boolean>;
   getChanges(): GridChange<TData>[];
   getDirtyRowIds(): string[];

@@ -38,7 +38,7 @@ export const options = defineGridOptions<Order>({
 
 export async function save(api: GridApi<Order>, handler: SaveChangesHandler<Order>): Promise<GridDiagnostics> {
   api.editing.startRow(0);
-  await api.editing.stop();
+  if (!(await api.editing.commit())) return api.diagnostics.get();
   const state: GridState = api.state.get();
   api.state.apply(state);
   await api.editing.save(handler);

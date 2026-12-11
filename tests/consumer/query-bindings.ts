@@ -4,7 +4,7 @@ import {
   type UseMachTableControllerReturn as VueControllerReturn
 } from "@agile-team/mach-table-vue/workflows";
 import {
-  useMachTableQuery as useReactQuery,
+  useMachTableController as useReactController, useMachTableQuery as useReactQuery,
   type MachTableQueryBindings as ReactBindings, type UseMachTableQueryReturn as ReactQueryReturn
 } from "@agile-team/mach-table-react/workflows";
 
@@ -50,4 +50,23 @@ export function useDirectVueQueryFixture() {
 
 export function useDirectReactQueryFixture() {
   return useReactQuery({ query, rowKey: "id", request });
+}
+
+export function useSubmitQueryFixture(criteria: { keyword: string }): void {
+  const options = { query: criteria, rowKey: "id", request };
+  const vue = useVueQuery(options);
+  const react = useReactQuery(options);
+  const controller = useMachTableController({ query: options });
+  const reactController = useReactController({ query: react });
+  void reactController.query?.submitQuery(criteria);
+  // @ts-expect-error The controller preserves the query hook's input type.
+  void reactController.query?.submitQuery({ keyword: 1 });
+  const results: Promise<boolean>[] = [
+    vue.submitQuery(criteria), react.submitQuery(criteria), controller.query.submitQuery(criteria)
+  ];
+  // @ts-expect-error The query adapter retains the submitted criteria type.
+  void vue.submitQuery({ keyword: 1 });
+  // @ts-expect-error React and Vue accept the same typed criteria.
+  void react.submitQuery({ keyword: 1 });
+  void results;
 }

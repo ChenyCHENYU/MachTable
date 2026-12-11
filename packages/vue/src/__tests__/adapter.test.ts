@@ -1764,6 +1764,7 @@ describe("Vue adapter", () => {
     app.unmount();
 
     const api = {
+      isDestroyed: vi.fn(() => false),
       getOption: vi.fn(() => "normal"),
       updateOptions: vi.fn(),
       filtering: { setQuickText: vi.fn() },
@@ -1808,6 +1809,9 @@ describe("Vue adapter", () => {
     expect(api.updateOptions).toHaveBeenCalledWith({ size: "large" });
     expect(api.editing.undo).toHaveBeenCalledOnce();
     expect(api.editing.redo).toHaveBeenCalledOnce();
+    vi.mocked(api.isDestroyed).mockReturnValue(true);
+    fallbackHost.querySelector<HTMLButtonElement>('button[title="刷新"]')!.click();
+    expect(api.view.refreshCells).toHaveBeenCalledOnce();
     fallbackApp.unmount();
   });
 

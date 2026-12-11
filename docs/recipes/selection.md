@@ -80,11 +80,13 @@ api.selection.getVisibleRows();              // 当前展示页内的选中行
 
 api.selection.setById("r5");                    // 选中（默认清除其他）
 api.selection.setById("r6", true, false);       // 选中且不清除其他
-api.selection.setRows([rowA, rowB]);              // 按数据引用批量选中
+api.selection.setRows([rowA, rowB]);          // 批量选中，替换原选择
 api.selection.selectAll(true);               // 选中当前展示页的行
 api.selection.selectAll(false);              // 选中已加载的行，包括筛选隐藏的行
 api.selection.clear();
 ```
+
+`setRows(rows)` 使用配置的 `rowKey` 匹配已加载行，因此接口重新返回的对象也可以按键回选。省略 `rowKey` 时，传入原始行对象即可。多个目标只遍历一次已加载数据；同一对象出现在多行时，匹配首次出现的行。要追加到已有选择，使用 `setRows(rows, false)`。
 
 编程式选择遵循 `rowSelection`。`none` 禁止选中，`single` 始终只保留一行，批量传入时取第一个有资格的行。通过 `setMode("single")` 或动态配置切换为单选时，已有多选也会收敛；树级联仅在多选模式生效。
 

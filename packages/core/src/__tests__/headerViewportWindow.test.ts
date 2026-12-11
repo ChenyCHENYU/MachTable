@@ -127,18 +127,20 @@ it("keeps an active resize handle until pointerup then publishes the latest wind
   expect(headerIds(grid)).toContain("c13");
 });
 
-it("keeps active column drag ownership until cancellation then catches up", async () => {
-  const { grid, resize } = mount();
+it.each(["pointercancel", "blur"])("releases an out-of-view drag header on %s", async end => {
+  const { grid, viewport, resize } = mount();
   const header = grid.skeleton.headerRowContainers.center.querySelector<HTMLElement>('[data-col-id="c1"]')!;
   header.dispatchEvent(pointer("pointerdown"));
   window.dispatchEvent(pointer("pointermove", 180));
   expect(header.classList.contains("mach-header-cell--dragging")).toBe(true);
+  viewport.scrollLeft = 960;
   resize(960);
   expect(header.isConnected).toBe(true);
   expect(grid.skeleton.root.classList.contains("mach-root--dragging")).toBe(true);
-  window.dispatchEvent(pointer("pointercancel", 180));
+  window.dispatchEvent(end === "blur" ? new Event("blur") : pointer(end, 180));
   await Promise.resolve();
   expect(grid.skeleton.root.classList.contains("mach-root--dragging")).toBe(false);
+  expect(header.isConnected).toBe(false);
   expect(headerIds(grid)).toContain("c13");
 });
 

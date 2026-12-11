@@ -32,6 +32,9 @@ test("pointer column moves resolve special IDs within all three current header p
     await page.mouse.move(to.x + to.width - 4, to.y + to.height / 2, { steps: 8 });
     await expect(page.locator(".mach-column-drag-ghost")).toBeVisible();
     await expect(source).toHaveClass(/mach-header-cell--dragging/);
+    // A second contact ending must leave the originating mouse drag active.
+    await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 999, pointerType: "touch" })));
+    await expect(source).toHaveClass(/mach-header-cell--dragging/);
     await page.mouse.up();
     await expect(page.locator(".mach-column-drag-ghost")).toHaveCount(0);
     expect((await page.evaluate(() => window.headerDragApi.columns.getState()))

@@ -1,5 +1,5 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, watch, type PropType, type VNodeChild, type DefineComponent } from "vue";
-import type { GridApi, GridSize, MachTableCommands } from "@agile-team/mach-table";
+import { createMachTableCommands, type GridApi, type GridSize, type MachTableCommands } from "@agile-team/mach-table";
 import { createSelectControl, type SelectControl } from "@agile-team/mach-table/adapter";
 
 export interface MachTableToolbarFeatures {
@@ -85,11 +85,12 @@ export const MachTableToolbar = defineComponent({
   setup(props, { emit, slots }) {
     const enabled = (key: keyof MachTableToolbarFeatures): boolean =>
       props.features[key] ?? DEFAULT_FEATURES[key];
+    let apiCommands: MachTableCommands | undefined;
+    const commands = () => props.commands ?? (apiCommands ??= createMachTableCommands({ getApi: () => props.api }));
     const command = (key: keyof MachTableCommands, ...args: unknown[]): unknown => {
-      const callback = props.commands ? Reflect.get(props.commands, key) as unknown : undefined;
-      return typeof callback === "function"
-        ? Reflect.apply(callback, props.commands, args)
-        : undefined;
+      const target = commands();
+      const callback: unknown = Reflect.get(target, key);
+      if (typeof callback === "function") return Reflect.apply(callback, target, args);
     };
     const button = (
       label: string,
@@ -118,8 +119,7 @@ export const MachTableToolbar = defineComponent({
             onInput: (event: Event) => {
               const value = (event.target as HTMLInputElement).value;
               emit("update:modelValue", value);
-              if (props.commands) command("search", value || null);
-              else props.api?.filtering.setQuickText(value || null);
+              command("search", value || null);
             }
           })
         ]));
@@ -127,26 +127,20 @@ export const MachTableToolbar = defineComponent({
       if (enabled("refresh")) {
         children.push(button("刷新", props.loading ? "…" : "↻", () => {
           emit("refresh");
-          if (props.commands) void command("refresh");
-          else if (props.api?.rows.isRemote()) void props.api.rows.reload();
-          else props.api?.view.refreshCells();
+          void command("refresh");
         }, props.loading));
       }
       if (enabled("columns")) {
         children.push(button("列设置", "☷", (event) => {
           const anchor = event.currentTarget;
           if (!(anchor instanceof HTMLElement)) return;
-          if (props.commands) command("openColumns", anchor);
-          else props.api?.columns.openWorkbench(anchor);
+          command("openColumns", anchor);
         }));
       }
       if (enabled("density")) {
         children.push(h(MachTableDensitySelect, {
           value: props.api?.getOption("size") ?? "normal",
-          onSelectDensity: (size: GridSize) => {
-            if (props.commands) command("setDensity", size);
-            else props.api?.updateOptions({ size });
-          }
+          onSelectDensity: (size: GridSize) => command("setDensity", size)
         }));
       }
       children.push(...(slots.default?.() ?? []));
@@ -164,13 +158,11 @@ export const MachTableToolbar = defineComponent({
       }
       if (enabled("undoRedo")) {
         children.push(button("撤销", "↶", () => {
-          if (props.commands) command("undo");
-          else props.api?.editing.undo();
-        }, props.commands ? !props.commands.canUndo() : !props.api?.editing.canUndo()));
+          command("undo");
+        }, !commands().canUndo()));
         children.push(button("重做", "↷", () => {
-          if (props.commands) command("redo");
-          else props.api?.editing.redo();
-        }, props.commands ? !props.commands.canRedo() : !props.api?.editing.canRedo()));
+          command("redo");
+        }, !commands().canRedo()));
       }
       if (enabled("export")) {
         children.push(button("导出 CSV", "⇩", () => {
@@ -179,7 +171,7 @@ export const MachTableToolbar = defineComponent({
       }
       if (enabled("fullscreen")) {
         children.push(button("全屏", "⛶", () => {
-          void command("toggleFullscreen");
+          if (props.commands) void command("toggleFullscreen");
         }, !props.commands));
       }
       children.push(...(slots.end?.() ?? []));

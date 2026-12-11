@@ -8,6 +8,28 @@ import type {
 import type { GridApi } from "../types/api";
 import { getByPath } from "./path";
 
+/** Tie a save result to the submitted nodes and their data, even if a reload reuses the same IDs. */
+export function captureGridSaveTargets<T>(
+  api: GridApi<T>,
+  rowIds: readonly string[] | undefined,
+  ownsGrid: () => boolean
+): (rowId?: string) => boolean {
+  const requested = rowIds && new Set(rowIds);
+  const targets = new Map<string, () => boolean>();
+  for (const id of api.editing.getDirtyRowIds()) {
+    if (requested && !requested.has(id)) continue;
+    const node = api.rows.getById(id);
+    const data = node?.data;
+    targets.set(id, () => api.rows.getById(id) === node && node?.data === data);
+  }
+  return (id) => {
+    if (!ownsGrid()) return false;
+    if (id !== undefined) return targets.get(id)?.() ?? false;
+    for (const current of targets.values()) if (!current()) return false;
+    return true;
+  };
+}
+
 function cloneSnapshotData<T>(data: T): T {
   try { if (typeof structuredClone === "function") return structuredClone(data); }
   catch { /* rows with platform values use a shallow snapshot */ }

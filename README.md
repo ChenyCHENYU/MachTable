@@ -369,7 +369,9 @@ const columns = [
 ];
 ```
 
-远程 B 端列表从适配包的 `/workflows` 使用 `useMachTableQuery`：内置取消旧请求、防止过期响应覆盖、加载/空/错状态、服务端分页和跨页选择。`useMachTableEditing` 提供脏状态、部分成功、失败定位和乐观锁冲突闭环。
+远程列表从 Vue 或 React 适配包的 `/workflows` 使用 `useMachTableQuery`。搜索按钮调用 `submitQuery(criteria)` 从首页查询，翻页和重试会沿用这次条件。工作流管理旧请求取消、加载状态和跨页选择。[远程查询](./docs/recipes/remote-query.md)
+
+外部保存按钮可先 `await api.editing.commit()`，校验通过后再保存。`useMachTableEditing` 提供脏状态、部分成功、失败定位和冲突处理。[编辑与保存](./docs/recipes/editing.md)
 
 远程工作流传 `showPageJump: true` 即可启用内置跳页，普通表格使用 `pagination: { showPageJump: true }`。主从页面可用 `selectOnRowClick: false` 保留点行联动，同时通过复选框独立维护批量勾选。 [分页](./docs/recipes/pagination-io.md) · [选择](./docs/recipes/selection.md)
 

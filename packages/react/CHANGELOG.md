@@ -1,5 +1,13 @@
 # @agile-team/mach-table-react
 
+## 0.42.16
+
+### Patch Changes
+
+- 外部保存按钮可等待 `api.editing.commit()` 完成当前编辑校验。Vue 和 React 远程列表可用 `submitQuery(criteria)` 从首页提交条件，后续分页和重试沿用同一条件。修复快速查询、同页请求取消、列头拖动失焦和多指操作的状态问题。减少无行键批量回选、固定列表头布局与批量保存检查的重复扫描，保留 React 控制器的业务查询类型，并提前校验 XLSX 写入器和工作表名称。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.16
+
 ## 0.42.15
 
 ### Patch Changes

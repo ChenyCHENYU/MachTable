@@ -1,4 +1,5 @@
 import type { GridState } from "../types/state";
+import { abortable } from "../lib/abortable";
 import { migrateGridState } from "./migrate";
 import type {
   GridPreferenceIdentity, GridPreferenceRecord, GridPreferenceRequest,
@@ -40,16 +41,6 @@ function identitySnapshot(identity: GridPreferenceIdentity | null): Readonly<Gri
 
 function fingerprint(identity: Readonly<GridPreferenceIdentity> | null): string {
   return identity ? JSON.stringify([identity.tenantId, identity.userId, identity.pageId, identity.schemaId]) : "";
-}
-
-/** Abort promptly even when an injected transport ignores cancellation. */
-function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(abortError());
-    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-    if (signal.aborted) { reject(abortError()); return; }
-    signal.addEventListener("abort", abort, { once: true });
-  });
 }
 
 /** Keep rejected return promises observable without producing unhandled internal queue rejections. */
@@ -126,7 +117,7 @@ export function createGridPreferenceStore(options: GridPreferenceStoreOptions): 
     const record = await abortable(Promise.resolve().then(() => {
       assertCurrent(owner);
       return options.load(request(owner, key));
-    }), owner.controller.signal);
+    }), owner.controller.signal, abortError);
     assertCurrent(owner);
     if (record != null && !validToken(record.revision)) throw new TypeError("[MachTable] Preference transport returned an invalid revision.");
     queue.revision = record?.revision ?? null;
@@ -147,7 +138,7 @@ export function createGridPreferenceStore(options: GridPreferenceStoreOptions): 
     const result = await abortable(Promise.resolve().then(() => {
       assertCurrent(owner);
       return options.save({ ...request(owner, key), state, expectedRevision: queue.revision ?? null });
-    }), owner.controller.signal);
+    }), owner.controller.signal, abortError);
     assertCurrent(owner);
     if (!result || !validToken(result.revision)) throw new TypeError("[MachTable] Preference save must return its committed revision.");
     queue.revision = result.revision;

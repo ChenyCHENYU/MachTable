@@ -7,7 +7,7 @@ import {
   type SaveChangeIssue,
   type SaveChangesHandler
 } from "@agile-team/mach-table";
-import { revealGridRow, type GridRowRevealOptions } from "@agile-team/mach-table/adapter";
+import { captureGridSaveTargets, revealGridRow, type GridRowRevealOptions } from "@agile-team/mach-table/adapter";
 import type { UseMachTableReturn } from "./useMachTable";
 
 export interface UseMachTableEditingOptions<TData = any> {
@@ -96,15 +96,7 @@ export function useMachTableEditing<TData = any>(
     // an old finally must not unlock a replacement table's active save.
     const isCurrentSave = (): boolean =>
       generation === generationRef.current && table.apiRef.current === api && !api.isDestroyed();
-    const targets = api.editing.getDirtyRowIds()
-      .filter((rowId) => !rowIds || rowIds.includes(rowId))
-      .map((rowId) => { const node = api.rows.getById(rowId); return { rowId, node, data: node?.data }; });
-    // Reloads can replace rows without replacing the component or API.
-    const isCurrentResult = (rowId?: string): boolean => {
-      const selected = rowId === undefined ? targets : targets.filter((target) => target.rowId === rowId);
-      return isCurrentSave() && selected.every(({ rowId: id, node, data }) =>
-        api.rows.getById(id) === node && node?.data === data);
-    };
+    const isCurrentResult = captureGridSaveTargets(api, rowIds, isCurrentSave);
     try {
       const result = await api.editing.save(handler, rowIds);
       if (!isCurrentResult()) return result;

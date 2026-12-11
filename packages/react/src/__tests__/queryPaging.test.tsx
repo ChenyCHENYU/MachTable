@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { GridApi, PaginationChangedEvent, SortChangedEvent } from "@agile-team/mach-table";
@@ -37,6 +37,136 @@ async function setup(options: Partial<UseMachTableQueryOptions<Row, { status: st
 }
 
 describe("React remote page recovery", () => {
+  it.each(["auto", "manual"] as const)("keeps a layout-effect submission ahead of the same render's source watcher in %s mode", async (mode) => {
+    type Criteria = { status: string };
+    const request = vi.fn<UseMachTableQueryOptions<Row, Criteria>["request"]>(async ({ query }) =>
+      ({ rows: [{ id: query.status }], total: 1 }));
+    let remote!: UseMachTableQueryReturn<Row>;
+    let submission: Promise<boolean> | undefined;
+
+    function Harness({ query, submit }: { query: Criteria; submit?: string }) {
+      remote = useMachTableQuery({ query, rowKey: "id", immediate: false, mode, request });
+      useLayoutEffect(() => {
+        if (submit) submission = remote.submitQuery({ status: submit });
+      }, [submit]);
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    disposers.push(async () => { await act(async () => root.unmount()); });
+    await act(async () => root.render(createElement(Harness, { query: { status: "initial" } })));
+    await act(async () => root.render(createElement(Harness, { query: { status: "earlier" }, submit: "submitted" })));
+    await expect(submission).resolves.toBe(true);
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["submitted"]);
+    await act(async () => root.render(createElement(Harness, { query: { status: "later" } })));
+    if (mode === "manual") await act(async () => remote.retry());
+    expect(remote.rows).toEqual([{ id: "later" }]);
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["submitted", "later"]);
+  });
+
+  it("submits one detached query from page one, carrying it through paging and retry until the source changes", async () => {
+    const fixture = await setup();
+    const { request, onSuccess } = fixture;
+    const firstPage = deferred();
+    const criteria = { status: "submitted" };
+    request.mockReturnValueOnce(firstPage.promise);
+    await act(async () => fixture.remote.applySelectionState({ mode: "explicit", selectedKeys: ["prior"] }));
+    await act(async () => {
+      const submission = fixture.remote.submitQuery(criteria);
+      criteria.status = "edited later";
+      expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ page: 1, query: { status: "submitted" } }));
+      firstPage.resolve({ rows: [{ id: "first" }], total: 4 });
+      expect(await submission).toBe(true);
+    });
+    expect(fixture.remote.selectedKeys).toEqual([]);
+    expect(fixture.remote.page).toBe(1);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+
+    request.mockResolvedValueOnce({ rows: [{ id: "second" }], total: 4 });
+    await act(async () => fixture.remote.bindings.onPaginationChanged?.({ page: 2, pageSize: 2 } as PaginationChangedEvent<Row>));
+    expect(fixture.remote.rows).toEqual([{ id: "second" }]);
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, query: { status: "submitted" } }));
+
+    request.mockRejectedValueOnce(new Error("transport failed"));
+    await act(async () => { expect(await fixture.remote.submitQuery(criteria)).toBe(false); });
+    expect(fixture.remote.rows).toEqual([{ id: "second" }]);
+    request.mockResolvedValueOnce({ rows: [], total: 0 });
+    await act(async () => fixture.remote.retry());
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, query: { status: "edited later" } }));
+
+    request.mockResolvedValueOnce({ rows: [{ id: "external" }], total: 1 });
+    await fixture.changeQuery();
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, query: { status: "new" } }));
+    expect(fixture.remote.rows).toEqual([{ id: "external" }]);
+  });
+
+  it("settles replaced and aborted submissions promptly, and accepts an empty page", async () => {
+    const fixture = await setup({ mode: "manual", clearSelectionOnQueryChange: false });
+    const pending = deferred();
+    fixture.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ rows: [], total: 0 });
+    await act(async () => fixture.remote.applySelectionState({ mode: "explicit", selectedKeys: ["prior"] }));
+    await act(async () => {
+      const replaced = fixture.remote.submitQuery({ status: "stale" });
+      const accepted = fixture.remote.submitQuery({ status: "empty" });
+      expect(await replaced).toBe(false);
+      expect(await accepted).toBe(true);
+      pending.resolve({ rows: [{ id: "stale" }], total: 1 });
+    });
+    expect(fixture.remote.selectedKeys).toEqual(["prior"]);
+    expect(fixture.remote.rows).toEqual([]);
+    expect(fixture.onSuccess).toHaveBeenCalledTimes(1);
+
+    fixture.request.mockReturnValueOnce(deferred().promise);
+    await act(async () => {
+      const canceled = fixture.remote.submitQuery({ status: "cancel me" });
+      fixture.remote.abort();
+      expect(await canceled).toBe(false);
+    });
+    expect(fixture.remote.loading).toBe(false);
+    expect(fixture.remote.error).toBeNull();
+  });
+
+  it("does not overwrite a newer submission started by a transport's abort listener", async () => {
+    const fixture = await setup();
+    let newest!: Promise<boolean>;
+    fixture.request.mockImplementationOnce(({ signal }) => {
+      signal.addEventListener("abort", () => { newest = fixture.remote.submitQuery({ status: "newest" }); }, { once: true });
+      return deferred().promise;
+    }).mockResolvedValueOnce({ rows: [{ id: "newest" }], total: 1 });
+    await act(async () => {
+      const first = fixture.remote.submitQuery({ status: "first" });
+      const replaced = fixture.remote.submitQuery({ status: "replaced" });
+      expect(await first).toBe(false);
+      expect(await replaced).toBe(false);
+      expect(await newest).toBe(true);
+    });
+    expect(fixture.request.mock.calls.map(([{ query }]) => query.status)).toEqual(["first", "newest"]);
+    expect(fixture.remote.rows).toEqual([{ id: "newest" }]);
+  });
+
+  it.each([0, 25])("keeps a newer request started during sort cancellation with debounce %i", async (debounceMs) => {
+    const { remote, request } = await setup({ debounceMs });
+    let newest!: Promise<boolean>;
+    request.mockImplementationOnce(({ signal }) => {
+      signal.addEventListener("abort", () => { newest = remote.submitQuery({ status: "newest" }); }, { once: true });
+      return deferred().promise;
+    }).mockResolvedValue({ rows: [{ id: "newest" }], total: 1 });
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        const first = remote.submitQuery({ status: "first" });
+        remote.bindings.onSortChanged?.({ sortModel: [{ colId: "id", direction: "asc" }] } as SortChangedEvent<Row>);
+        await vi.advanceTimersByTimeAsync(debounceMs);
+        expect(await first).toBe(false);
+        expect(await newest).toBe(true);
+        expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["first", "newest"]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps accepted state when the observer fails and detaches request input", async () => {
     const failure = new Error("notification failure");
     const reported = vi.spyOn(console, "error").mockImplementation(() => {});

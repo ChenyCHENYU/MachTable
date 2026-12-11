@@ -27,7 +27,7 @@ interface ColumnDragState {
 
 /** @internal Column drag state and listeners stay with the grid. */
 export class ColumnDragService {
-  private pendingColumnDrag: { column: Column; startX: number; startY: number } | null = null;
+  private pendingColumnDrag: { column: Column; origin: PointerEvent } | null = null;
   private dragging: ColumnDragState | null = null;
   private suppressClick = false;
   private moveRaf = 0;
@@ -36,14 +36,15 @@ export class ColumnDragService {
   constructor(private core: ColumnDragContext) {}
 
   onPointerDown(e: PointerEvent, column: Column): void {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.isPrimary === false || this.pendingColumnDrag) return;
+    this.suppressClick = false;
     if (!column.movable) return;
-    this.pendingColumnDrag = { column, startX: e.clientX, startY: e.clientY };
+    this.pendingColumnDrag = { column, origin: e };
     this.bindDragEvents(true);
   }
 
   private bindDragEvents(active: boolean): void {
-    bindListeners(window, active, { pointermove: this.onMove, pointerup: this.onUp, pointercancel: this.onUp });
+    bindListeners(window, active, { pointermove: this.onMove, pointerup: this.onUp, pointercancel: this.onUp, blur: this.destroy });
   }
 
   didDrag(): boolean {
@@ -53,42 +54,39 @@ export class ColumnDragService {
   }
 
   private onMove = (e: PointerEvent): void => {
+    const pending = this.pendingColumnDrag;
+    if (!pending || pending.origin.pointerId !== e.pointerId) return;
     if (this.dragging) {
       this.scheduleIndicator(e);
       return;
     }
-    const pending = this.pendingColumnDrag;
-    if (!pending) return;
-    if (Math.abs(e.clientX - pending.startX) < DRAG_THRESHOLD && Math.abs(e.clientY - pending.startY) < DRAG_THRESHOLD) {
+    if (Math.abs(e.clientX - pending.origin.clientX) < DRAG_THRESHOLD && Math.abs(e.clientY - pending.origin.clientY) < DRAG_THRESHOLD) {
       return;
     }
-    this.startDrag(e);
+    this.startDrag(e, pending.column);
   };
 
-  private startDrag(e: PointerEvent): void {
-    const pending = this.pendingColumnDrag;
-    if (!pending) return;
-    const cellEl = this.core.headerRenderer.getCellElement(pending.column.id, this.core.columnModel.paneOf(pending.column));
+  private startDrag(e: PointerEvent, column: Column): void {
+    const pane = this.core.columnModel.paneOf(column);
+    const cellEl = this.core.headerRenderer.getCellElement(column.id, pane);
     if (!cellEl || !cellEl.parentElement) {
-      this.cleanup();
+      this.destroy();
       return;
     }
-    this.suppressClick = true;
     const indicator = el("div", "mach-drop-indicator");
     const ghost = el("div", "mach-column-drag-ghost");
-    ghost.textContent = columnLabel(pending.column);
+    ghost.textContent = columnLabel(column);
     ghost.ariaHidden = "true";
     mountPortal(ghost, cellEl, this.core.skeleton.root);
     cellEl.parentElement.appendChild(indicator);
     cellEl.classList.add("mach-header-cell--dragging");
     this.core.skeleton.root.classList.add("mach-root--dragging");
-    const pane = this.core.columnModel.paneOf(pending.column);
     const container = this.core.skeleton.headerRowContainers[pane];
     const columns = this.core.columnModel.getPaneColumns(pane);
     const ghostRect = ghost.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
     this.dragging = {
-      column: pending.column,
+      column,
       cellEl,
       ghost,
       indicator,
@@ -97,7 +95,7 @@ export class ColumnDragService {
       containerLeft: containerRect.left,
       containerScale: containerRect.width ? container.offsetWidth / containerRect.width || 1 : 1,
       startScrollLeft: this.core.skeleton.bodyViewports.center.scrollLeft,
-      fromIndex: columns.indexOf(pending.column),
+      fromIndex: columns.indexOf(column),
       columns,
       ghostRect,
       ghostScaleX: ghostRect.width ? ghost.offsetWidth / ghostRect.width || 1 : 1,
@@ -107,7 +105,7 @@ export class ColumnDragService {
   }
 
   private scheduleIndicator(e: PointerEvent): void {
-    this.pendingPoint = { clientX: e.clientX, clientY: e.clientY };
+    this.pendingPoint = e;
     if (this.moveRaf) return;
     this.moveRaf = requestAnimationFrame(() => {
       this.moveRaf = 0;
@@ -144,39 +142,27 @@ export class ColumnDragService {
   }
 
   private onUp = (event: PointerEvent): void => {
-    this.pendingColumnDrag = null;
-    if (event.type !== "pointercancel" && this.dragging) {
-      this.applyIndicator(event.clientX, event.clientY);
-    }
-    this.cleanup();
-    const dragging = this.clearDrag();
-    if (!dragging) return;
-    if (event.type !== "pointercancel" && dragging.targetIndex >= 0) {
-      this.core.moveColumn(dragging.column.id, dragging.targetIndex);
-    }
+    if (this.pendingColumnDrag?.origin.pointerId !== event.pointerId) return;
+    const dropped = event.type === "pointerup" && this.dragging;
+    if (dropped) this.applyIndicator(event.clientX, event.clientY);
+    this.destroy();
+    this.suppressClick = Boolean(dropped);
+    if (dropped && dropped.targetIndex >= 0) this.core.moveColumn(dropped.column.id, dropped.targetIndex);
   };
 
-  private clearDrag(): ColumnDragState | null {
+  destroy = (): void => {
+    this.pendingColumnDrag = null;
+    this.suppressClick = false;
+    this.bindDragEvents(false);
+    if (this.moveRaf) cancelAnimationFrame(this.moveRaf);
+    this.moveRaf = 0;
+    this.pendingPoint = null;
     const dragging = this.dragging;
-    if (!dragging) return null;
+    if (!dragging) return;
     this.dragging = null;
     dragging.cellEl.classList.remove("mach-header-cell--dragging");
     unmountThemedPortal(dragging.ghost);
     dragging.indicator.remove();
     this.core.skeleton.root.classList.remove("mach-root--dragging");
-    return dragging;
-  }
-
-  private cleanup(): void {
-    this.bindDragEvents(false);
-    if (this.moveRaf) cancelAnimationFrame(this.moveRaf);
-    this.moveRaf = 0;
-    this.pendingPoint = null;
   };
-
-  destroy(): void {
-    this.cleanup();
-    this.clearDrag();
-    this.pendingColumnDrag = null;
-  }
 }

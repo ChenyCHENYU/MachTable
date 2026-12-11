@@ -14,7 +14,6 @@ type SelectionContext = Pick<
   | "reportError"
   | "rowModel"
 >;
-type SelectionChange = { node: RowNode<any>; selected: boolean; clearOthers?: boolean };
 
 const enum SubtreeSelection { Empty = 0, Unselected = 1, Selected = 2, Mixed = 3 }
 
@@ -81,11 +80,10 @@ export class SelectionService {
   restoreSelection(ids: readonly string[]): void {
     const requested = new Set(ids);
     const policy = this.findSelectableColumn() ?? null;
-    const changes = this.core.rowModel
+    const nodes = this.core.rowModel
       .getAllNodes()
-      .filter((node) => requested.has(node.id) && isDataRow(node) && this.isSelectable(node, policy))
-      .map((node) => ({ node, selected: true }));
-    this.applySelection(changes, true);
+      .filter((node) => requested.has(node.id) && isDataRow(node) && this.isSelectable(node, policy));
+    this.applySelection(nodes, true, true);
   }
 
   onModeChanged(): void {
@@ -106,7 +104,7 @@ export class SelectionService {
     }
     const policy = lazyParent ? this.findSelectableColumn() ?? null : null;
     if (inheritSelection && lazyParent && this.selectedIds.has(lazyParent.id)) {
-      this.applySelectionChanges([{ node: lazyParent, selected: true }], policy);
+      this.applySelectionChanges([lazyParent], true, policy);
     }
     this.recomputeTriState(policy);
     for (const node of model.getAllNodes()) node.selected = this.selectedIds.has(node.id);
@@ -152,11 +150,11 @@ export class SelectionService {
   setGroupSelected(groupNode: RowNode<any>, selected: boolean): void {
     const leaves = (groupNode.leafNodes ?? []).filter((n) => this.isSelectable(n));
     if (leaves.length === 0) return;
-    this.applySelection(leaves.map((node) => ({ node, selected })));
+    this.applySelection(leaves, selected);
   }
 
   setNodeSelected(node: RowNode<any>, selected: boolean, clearOthers = false): void {
-    this.applySelection([{ node, selected, clearOthers }]);
+    this.applySelection([node], selected, clearOthers);
   }
 
   selectNodeById(nodeId: string, selected = true, clearOthers = true): void {
@@ -170,14 +168,14 @@ export class SelectionService {
     if (!anchor || anchor.rowIndex < 0 || node.rowIndex < 0) return false;
     const start = Math.min(anchor.rowIndex, node.rowIndex);
     const end = Math.max(anchor.rowIndex, node.rowIndex);
-    const changes = [];
+    const nodes = [];
     for (let index = start; index <= end; index++) {
       const row = this.core.rowModel.getDisplayedRow(index);
       if (isDataRow(row)) {
-        changes.push({ node: row, selected: true });
+        nodes.push(row);
       }
     }
-    this.applySelection(changes);
+    this.applySelection(nodes);
     return true;
   }
 
@@ -195,11 +193,11 @@ export class SelectionService {
     const mode = this.core.gridOptions.rowSelection;
     if (mode === "none") return;
     const candidates = filteredOnly ? this.core.rowModel.getDisplayedRows() : this.core.rowModel.getAllNodes();
-    this.applySelection(candidates.filter(isDataRow).map(node => ({ node, selected: true })));
+    this.applySelection(candidates.filter(isDataRow));
   }
 
   deselectAll(): void {
-    this.applySelection([], true);
+    this.applySelection([], false, true);
   }
 
   getSelectAllState(): { all: boolean; some: boolean } {
@@ -223,23 +221,24 @@ export class SelectionService {
   }
 
   private applySelectionChanges(
-    changes: SelectionChange[],
+    nodes: RowNode[],
+    selected: boolean,
     policy: Column | null
   ): void {
     const model = this.core.rowModel;
     const single = this.core.gridOptions.rowSelection === "single";
     const cascadeTree = !single && model.isTree && this.core.gridOptions.autoCheckedChildren;
-    const apply = (node: RowNode<any>, selected: boolean, validated = false): void => {
+    const apply = (node: RowNode, validated = false): void => {
       if (!selected) this.selectedIds.delete(node.id);
       else if (validated || this.isSelectable(node, policy)) this.selectedIds.add(node.id);
       if (!cascadeTree) return;
       for (const id of model.getChildrenIds(node.id)) {
         const child = model.getNodeById(id);
-        if (child) apply(child, selected);
+        if (child) apply(child);
       }
     };
-    for (const { node, selected } of changes) {
-      apply(node, selected, true);
+    for (const node of nodes) {
+      apply(node, true);
       if (single && selected) break;
     }
   }
@@ -262,18 +261,17 @@ export class SelectionService {
     return refreshIndexes;
   }
 
-  applySelection(changes: SelectionChange[], clearAll = false): void {
+  applySelection(nodes: RowNode[], selected = true, clearOthers = false): void {
     const mode = this.core.gridOptions.rowSelection;
     const policy = this.findSelectableColumn() ?? null;
-    const eligible = changes.filter((change) => !change.selected || (mode !== "none" && this.isSelectable(change.node, policy)));
+    const eligible = selected ? nodes.filter(node => mode !== "none" && this.isSelectable(node, policy)) : nodes;
     // A rejected target must not replace an existing selection. An explicit
     // empty request still clears, and an old disabled selection can be removed.
-    if (changes.length > 0 && eligible.length === 0) return;
+    if (nodes.length > 0 && eligible.length === 0) return;
     const before = new Set(this.selectedIds);
-    if (clearAll || eligible.some(change => change.selected
-      ? mode === "single" || change.clearOthers
-      : change.clearOthers && this.isSelectable(change.node, policy))) this.selectedIds.clear();
-    this.applySelectionChanges(eligible, policy);
+    const replace = selected && mode === "single" && eligible.length > 0;
+    if (replace || (clearOthers && (selected || !nodes.length || nodes.some(node => this.isSelectable(node, policy))))) this.selectedIds.clear();
+    this.applySelectionChanges(eligible, selected, policy);
     const prevIndeterminate = new Set(this.indeterminateIds);
 
     this.recomputeTriState(policy);

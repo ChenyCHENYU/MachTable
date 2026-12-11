@@ -74,7 +74,7 @@ export interface UseMachTableQueryOptions<
   onError?(error: unknown): void;
 }
 
-export interface UseMachTableQueryReturn<TData, TBindings extends GridOptions<TData> = GridOptions<TData>> {
+export interface UseMachTableQueryReturn<TData, TBindings extends GridOptions<TData> = GridOptions<TData>, TQuery = Record<string, unknown>> {
   rows: TData[];
   loading: boolean;
   error: unknown | null;
@@ -91,6 +91,8 @@ export interface UseMachTableQueryReturn<TData, TBindings extends GridOptions<TD
   selectedRows: TData[];
   selectionState: MachTableRemoteSelectionState;
   bindings: TBindings;
+  /** Replace the business query and resolve true when this submission's final page is accepted. */
+  submitQuery(query: TQuery): Promise<boolean>;
   reload(options?: { resetPage?: boolean }): Promise<void>;
   retry(): Promise<void>;
   reset(): Promise<void>;
@@ -104,6 +106,10 @@ function readQuery<T>(source: MachTableQuerySource<T>): T {
   return typeof source === "function" ? (source as () => T)() : source;
 }
 
+function getQueryDependency({ query, queryKey }: { query: unknown; queryKey?: unknown }): unknown {
+  return queryKey === undefined ? query : queryKey;
+}
+
 /** React remote-list controller with cancellation, stale guards and cross-page selection. */
 export function useMachTableQuery<
   TData,
@@ -111,9 +117,10 @@ export function useMachTableQuery<
   TResult extends MachTablePageResult<TData> = MachTablePageResult<TData>
 >(
   options: UseMachTableQueryOptions<TData, TQuery, TResult>
-): UseMachTableQueryReturn<TData, MachTableQueryBindings<TData>> {
+): UseMachTableQueryReturn<TData, MachTableQueryBindings<TData>, TQuery> {
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const submittedQuery = useRef<{ value: TQuery; dependency: unknown } | null>(null);
   const [{ rows, page, total }, setView] = useState(() => ({
     rows: [] as TData[], page: finiteAtLeast(options.initialPage, 1, 1, true), total: 0
   }));
@@ -160,12 +167,13 @@ export function useMachTableQuery<
   }, [rowId, selected]);
 
   const abort = useCallback((): void => {
-    generationRef.current++;
-    abortRef.current?.abort();
+    const generation = ++generationRef.current;
+    const previous = abortRef.current;
     abortRef.current = null;
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
-    if (!disposed.current) setLoading(false);
+    previous?.abort();
+    if (!disposed.current && generation === generationRef.current) setLoading(false);
   }, []);
 
   const isStale = useCallback((controller: AbortController, generation: number): boolean =>
@@ -184,12 +192,13 @@ export function useMachTableQuery<
   // microtask can otherwise try to select rows that Core has not received yet.
   useEffect(syncVisibleSelection, [rows, syncVisibleSelection]);
 
-  const load = useCallback(async (): Promise<void> => {
-    if (disposed.current) return;
+  const load = useCallback(async (): Promise<boolean> => {
+    if (disposed.current) return false;
+    const generation = generationRef.current + 1;
     abort();
+    if (disposed.current || generation !== generationRef.current) return false;
     const controller = new AbortController();
     abortRef.current = controller;
-    const generation = ++generationRef.current;
     setLoading(true);
     setError(null);
     if (optionsRef.current.keepPreviousData === false) {
@@ -197,12 +206,15 @@ export function useMachTableQuery<
       setView((view) => ({ ...view, rows: [] }));
     }
     const current = stateRef.current;
+    let accepted = false;
     try {
       const activeOptions = optionsRef.current;
+      const submitted = submittedQuery.current;
       const params: MachTablePageRequest<TQuery> = {
         page: current.page,
         pageSize: current.pageSize,
-        query: snapshotQueryValue(readQuery(activeOptions.query)),
+        query: snapshotQueryValue(submitted && Object.is(submitted.dependency, getQueryDependency(activeOptions))
+          ? submitted.value : readQuery(activeOptions.query)),
         sortModel: current.sortModel.map((item) => ({ ...item })),
         filterModel: snapshotQueryValue(current.filterModel),
         advancedFilterModel: normalizeAdvancedFilterModel(current.advancedFilterModel),
@@ -210,14 +222,18 @@ export function useMachTableQuery<
         signal: controller.signal
       };
       await fetchRemotePage<TData, MachTablePageRequest<TQuery>, TResult>((request) => activeOptions.request(request), params, rowId, (staged) => {
-        if (!isStale(controller, generation)) applyPageResult(staged);
+        if (isStale(controller, generation)) return;
+        applyPageResult(staged);
+        accepted = true;
       });
+      return accepted && !isStale(controller, generation);
     } catch (requestError) {
       if (!isStale(controller, generation) && !isRemoteQueryAbort(requestError)) {
         const normalized = requestError ?? new Error("Remote request failed");
         setError(normalized);
         notifyRemoteQuery(optionsRef.current, "onError", normalized);
       }
+      return false;
     } finally {
       if (generation === generationRef.current) {
         setLoading(false);
@@ -225,20 +241,23 @@ export function useMachTableQuery<
       }
     }
   }, [abort, applyPageResult, isStale, rowId]);
+  const retry = useCallback(async (): Promise<void> => { await load(); }, [load]);
 
   const setPage = useCallback((page: number): void => {
     stateRef.current.page = page;
     setView((view) => view.page === page ? view : { ...view, page });
   }, []);
 
-  const scheduleLoad = useCallback((resetPage: boolean): void => {
+  const scheduleLoad = useCallback((): void => {
     if (disposed.current || mounting.current) return;
-    if (resetPage) setPage(1);
+    setPage(1);
+    const automatic = optionsRef.current.mode !== "manual";
+    const delay = optionsRef.current.debounceMs ?? 0;
+    if (automatic && delay <= 0) return void load();
+    const scheduledGeneration = generationRef.current + 1;
     abort();
-    if (optionsRef.current.mode === "manual") return;
-    const delay = Math.max(0, optionsRef.current.debounceMs ?? 0);
-    if (delay === 0) void load();
-    else timerRef.current = setTimeout(() => { void load(); }, delay);
+    // A transport may synchronously start another query while it is being canceled.
+    if (automatic && generationRef.current === scheduledGeneration) timerRef.current = setTimeout(load, delay);
   }, [abort, load, setPage]);
 
   const clearSelection = useCallback((): void => {
@@ -268,7 +287,7 @@ export function useMachTableQuery<
     const next = event.sortModel.map((item) => ({ ...item }));
     stateRef.current.sortModel = next;
     setSortModel(next);
-    scheduleLoad(true);
+    scheduleLoad();
   }, [scheduleLoad]);
   const onFilterChanged = useCallback((event: FilterChangedEvent<TData>): void => {
     if (suppressGrid.current) return;
@@ -289,7 +308,7 @@ export function useMachTableQuery<
     setAdvancedFilterModel(advanced);
     setQuickFilterState(stateRef.current.quickFilterText);
     if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
-    scheduleLoad(true);
+    scheduleLoad();
   }, [clearSelection, scheduleLoad]);
   const onSelectionChanged = useCallback((event: SelectionChangedEvent<TData>): void => {
     if (suppressSelection.current || event.source === "data") return;
@@ -327,8 +346,16 @@ export function useMachTableQuery<
   const reload = useCallback((reloadOptions: { resetPage?: boolean } = {}): Promise<void> => {
     if (disposed.current) return Promise.resolve();
     if (reloadOptions.resetPage) setPage(1);
-    return load();
-  }, [load, setPage]);
+    return retry();
+  }, [retry, setPage]);
+  const submitQuery = useCallback(async (query: TQuery): Promise<boolean> => {
+    if (disposed.current) return false;
+    const submitted = { value: snapshotQueryValue(query), dependency: getQueryDependency(optionsRef.current) };
+    submittedQuery.current = submitted;
+    setPage(1);
+    if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
+    return submittedQuery.current === submitted && load();
+  }, [clearSelection, load, setPage]);
   const reset = useCallback(async (): Promise<void> => {
     if (disposed.current) return;
     stateRef.current.sortModel = [];
@@ -352,7 +379,7 @@ export function useMachTableQuery<
     try { apiRef.current?.filtering.setQuickText(value); }
     finally { suppressGrid.current = false; }
     if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
-    scheduleLoad(true);
+    scheduleLoad();
   }, [clearSelection, scheduleLoad]);
   const applySelectionState = useCallback((state: MachTableRemoteSelectionState): void => {
     selectedIds.current.clear(); excludedIds.current.clear(); selectedById.current.clear();
@@ -367,15 +394,18 @@ export function useMachTableQuery<
     applySelectionState({ mode: "allMatching", excludedKeys: [] });
   }, [applySelectionState]);
 
-  const queryDependency = options.queryKey === undefined ? options.query : options.queryKey;
+  const queryDependency = getQueryDependency(options);
   const previousQueryDependency = useRef(queryDependency);
   useEffect(() => {
     // StrictMode replays effects without changing the query. Only a changed
     // dependency owns an automatic reload; initial loading stays below.
     if (Object.is(previousQueryDependency.current, queryDependency)) return;
     previousQueryDependency.current = queryDependency;
+    // An explicit submit from this render can already own the new source.
+    if (submittedQuery.current && Object.is(submittedQuery.current.dependency, queryDependency)) return;
+    submittedQuery.current = null;
     if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
-    scheduleLoad(true);
+    scheduleLoad();
   }, [queryDependency, clearSelection, scheduleLoad]);
   useEffect(() => {
     disposed.current = false;
@@ -400,7 +430,7 @@ export function useMachTableQuery<
     advancedFilterModel,
     quickFilterText,
     overlayErrorTemplate: error
-      ? () => optionsRef.current.errorOverlay?.({ error, retry: load }) ?? "Request failed. Retry."
+      ? () => optionsRef.current.errorOverlay?.({ error, retry }) ?? "Request failed. Retry."
       : undefined,
     overlayNoRowsTemplate: options.emptyOverlay,
     pagination: {
@@ -413,7 +443,7 @@ export function useMachTableQuery<
     onSortChanged,
     onFilterChanged,
     onSelectionChanged
-  }), [advancedFilterModel, error, load, loading, onFilterChanged, onPaginationChanged, onSelectionChanged, onSortChanged, options.emptyOverlay, options.showPageJump, options.showTotal, options.showPageSizeSelector, page, pageSize, pageSizes, quickFilterText, rowId, rows, syncVisibleSelection, total]);
+  }), [advancedFilterModel, error, loading, onFilterChanged, onPaginationChanged, onSelectionChanged, onSortChanged, options.emptyOverlay, options.showPageJump, options.showTotal, options.showPageSizeSelector, page, pageSize, pageSizes, quickFilterText, retry, rowId, rows, syncVisibleSelection, total]);
 
   const selectedKeys = allMatching.current ? [] : [...selectedIds.current];
   const selectedRows = [...selectedById.current.entries()]
@@ -427,6 +457,6 @@ export function useMachTableQuery<
     rows, loading, error, page, pageSize, total, sortModel, filterModel, advancedFilterModel,
     quickFilterText, setQuickFilterText,
     selectedKeys, selectedRows, selectionState, bindings,
-    reload, retry: load, reset, abort, clearSelection, selectAllMatching, applySelectionState
+    submitQuery, reload, retry, reset, abort, clearSelection, selectAllMatching, applySelectionState
   };
 }
