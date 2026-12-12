@@ -173,6 +173,28 @@ describe("selection snapshots after data commits", () => {
     expect(changed).toHaveBeenCalledOnce();
   });
 
+  it("keeps disabled parents out of the selected rows when a keyed tree is rebuilt", async () => {
+    const rows = [{ id: "parent", status: "locked", children: [{ id: "child", status: "ready" }] }];
+    const { api } = mount({
+      rowData: rows, treeData: true, defaultExpandAll: true,
+      columnDefs: [{ colId: "sel", checkboxSelection: true, selectable: ({ data, rowIndex }) => data?.status !== "locked" && rowIndex >= 0 }]
+    });
+    api.selection.setById("child");
+    const observed: string[][] = [];
+    api.on("modelUpdated", () => observed.push(api.selection.getIds()));
+    api.rows.setData(rows);
+    api.rows.transact({ add: [{ id: "other", status: "ready" }] });
+    const pending = api.rows.transactAsync({ remove: [{ id: "other", status: "ready" }] });
+    api.rows.flushTransactions();
+    await pending;
+    expect(observed).toEqual([["child"], ["child"], ["child"]]);
+    expect(api.selection.getIds()).toEqual(["child"]);
+    expect(api.rows.getById("parent")?.selected).toBe(false);
+    api.rows.transact({ update: [{ id: "child", status: "locked" }] });
+    expect(api.selection.getRows()).toEqual([]);
+    expect(api.rows.getById("child")?.selected).toBe(false);
+  });
+
   it("detaches a removed tree child before the same transaction reuses its ID for a new root", () => {
     const child = { id: "child", status: "old" };
     const parent = { id: "parent", status: "draft", children: [child] };

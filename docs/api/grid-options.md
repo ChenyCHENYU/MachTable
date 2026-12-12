@@ -166,7 +166,7 @@ interface GridPersistenceOptions {
 | `allowUnsafeOverlayHtml` | `boolean` | `false` | 仅对完全可信静态 HTML 开启 |
 | `suppressNoRowsOverlay` | `boolean` | `false` | 关闭空状态 |
 | `headerTooltips` | `Readonly<Record<string, string>>` | — | 按 `field`（缺项时按 `colId`）配置表头说明 |
-| `tooltipComponent` | `(params) => string \| HTMLElement` | 原生 title | 自定义单元格提示 |
+| `tooltipComponent` | `(params) => string \| HTMLElement` | 原生 title | 接管正文单元格提示。固定首末行继续使用原生 title |
 | `tooltipShowDelay` | `number` | `600` | 表头和单元格自定义提示的鼠标悬停延迟（毫秒） |
 | `watermark` | `boolean \| WatermarkConfig` | `false` | Canvas 平铺水印 |
 | `showSummary` | `boolean` | `false` | 底部合计行 |

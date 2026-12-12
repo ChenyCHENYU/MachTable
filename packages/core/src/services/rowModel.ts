@@ -692,8 +692,7 @@ export class RowModel<TData = any> {
       }
     }
 
-    this.core.selectionService.onRowsRebuilt(resolveRowId != null);
-    this.refreshPipeline();
+    this.refreshDataProjection(resolveRowId != null);
     this.core.selectionService.publishDataSelection();
   }
 
@@ -928,7 +927,6 @@ export class RowModel<TData = any> {
     }
 
     const impact = { pipelineChanged: this.transactionNeedsPipeline(transaction, replacements), updatedRowIds: replacements.map(({ node }) => node.id) };
-    this.reconcileTransactionSelection(transaction);
     this.core.undoService.invalidateRows(externallyReplacedIds);
     this.refreshTransaction(impact, refresh);
     this.core.changeTracker.clearRows(externallyReplacedIds);
@@ -939,13 +937,19 @@ export class RowModel<TData = any> {
   private refreshTransaction(impact: RowTransactionImpact, refresh: boolean): void {
     if (impact.pipelineChanged) this.projectionBaseline = null;
     if (!refresh) return;
-    if (impact.pipelineChanged) this.refreshPipeline();
+    if (impact.pipelineChanged) this.refreshDataProjection();
     else if (impact.updatedRowIds.length) this.emitIncrementalModelUpdate();
   }
 
-  private reconcileTransactionSelection(transaction: RowTransaction<TData>): void {
-    if (!this.isTree || (!transaction.remove?.length && !transaction.add?.length)) return;
-    this.core.selectionService.onRowsRebuilt(true);
+  private refreshDataProjection(preserveIds?: boolean): void {
+    // Tree selection policies may depend on the displayed index; settle them before notifying observers.
+    if (this.isTree && !this.isInfinite) {
+      this.refreshPipeline(() => this.core.selectionService.onRowsRebuilt(preserveIds ?? true));
+      return;
+    }
+    // Flat transactions already track selection as individual rows change.
+    if (preserveIds !== undefined) this.core.selectionService.onRowsRebuilt(preserveIds);
+    this.refreshPipeline();
   }
 
   private pruneRemovedTreeChildren(): void {
@@ -970,10 +974,10 @@ export class RowModel<TData = any> {
       pipelineChanged ||= impact.pipelineChanged;
       for (const id of impact.updatedRowIds) updatedRowIds.add(id);
     }
-    if (pipelineChanged) this.refreshPipeline();
-    else if (updatedRowIds.size > 0) this.emitIncrementalModelUpdate();
+    const impact = { pipelineChanged, updatedRowIds: [...updatedRowIds] };
+    this.refreshTransaction(impact, true);
     this.core.selectionService.publishDataSelection();
-    return { pipelineChanged, updatedRowIds: [...updatedRowIds] };
+    return impact;
   }
 
   private transactionNeedsPipeline(transaction: RowTransaction<TData>, replacements: readonly RowReplacement<TData>[]): boolean {

@@ -1,6 +1,6 @@
 import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "./column";
-import { el, textButton } from "../lib/dom";
+import { el, setStyles, textButton } from "../lib/dom";
 import { openAnchoredDialog } from "../lib/anchoredDialog";
 import type { MachTableLocaleKey } from "../lib/locale";
 import { createSelectControl, type SelectControl } from "../lib/selectControl";
@@ -10,6 +10,23 @@ type ColumnMenuContext = Pick<
   "columnModel" | "api" | "getLocaleText" | "gridOptions" | "skeleton"
 >;
 
+// Grouped leaves move among their siblings; root leaves move within their pinned pane.
+function indexWorkbenchMoves(columns: readonly Column[]) {
+  type Position = { index: number; last: boolean };
+  const lastByGroup = new Map<Column["parentGroup"] | Column["pinned"], Position>();
+  const moves = new Map<Column, Position>();
+  for (const column of columns) {
+    if (column.hide) continue;
+    const key = column.parentGroup ?? column.pinned;
+    const previous = lastByGroup.get(key);
+    if (previous) previous.last = false;
+    const current = { index: previous ? previous.index + 1 : 0, last: true };
+    moves.set(column, current);
+    lastByGroup.set(key, current);
+  }
+  return moves;
+}
+
 /** @internal The column menu service stays behind the column facade. */
 export class ColumnMenuService {
   private panel: HTMLElement | null = null;
@@ -17,7 +34,7 @@ export class ColumnMenuService {
   private detachPopup?: (restoreFocus?: boolean) => void;
   private standaloneAnchor: HTMLElement | null = null;
   private searchText = "";
-  private selectControls = new Set<SelectControl>();
+  private selectControls: SelectControl[] = [];
 
   constructor(private core: ColumnMenuContext) {}
 
@@ -29,22 +46,16 @@ export class ColumnMenuService {
 
   openStandalone(anchor?: HTMLElement): void {
     this.close();
-    const target =
-      anchor ??
-      (() => {
-        const root = this.core.skeleton.root;
-        const rect = root.getBoundingClientRect();
-        const fake = el("div");
-        fake.style.position = "fixed";
-        fake.style.left = `${rect.right - 16}px`;
-        fake.style.top = `${rect.top + this.core.gridOptions.headerHeight}px`;
-        fake.style.width = "1px";
-        fake.style.height = "1px";
-        document.body.appendChild(fake);
-        this.standaloneAnchor = fake;
-        return fake;
-      })();
-    this.open(null, target);
+    if (!anchor) {
+      const rect = this.core.skeleton.root.getBoundingClientRect();
+      anchor = this.standaloneAnchor = el("div");
+      setStyles(anchor, {
+        position: "fixed", left: `${rect.right - 16}px`, top: `${rect.top + this.core.gridOptions.headerHeight}px`,
+        width: "1px", height: "1px"
+      });
+      document.body.appendChild(anchor);
+    }
+    this.open(null, anchor);
   }
 
   close(restoreFocus = false): void {
@@ -62,15 +73,14 @@ export class ColumnMenuService {
 
   private open(column: Column | null, anchor: HTMLElement): void {
     const api = this.core.api;
-    const panel = el("div", "mach-filter-panel mach-column-panel");
+    const caption = column ? columnLabel(column) : this.core.getLocaleText("columnSettings");
+    const panel = el("div", "mach-filter-panel mach-column-panel", {
+      role: "dialog", "aria-label": column ? anchor.title : caption
+    });
     if (!column) panel.classList.add("mach-column-workbench");
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", column ? anchor.title : this.core.getLocaleText("columnSettings"));
 
     const title = el("div", "mach-column-panel-title");
-    title.textContent = column
-      ? columnLabel(column)
-      : this.core.getLocaleText("columnSettings");
+    title.textContent = caption;
     panel.appendChild(title);
 
     const action = (label: MachTableLocaleKey, run: () => void, className = "mach-column-panel-btn") =>
@@ -103,20 +113,16 @@ export class ColumnMenuService {
       );
     }
 
-    const divider = el("div", "mach-column-panel-divider");
-    panel.appendChild(divider);
-
     const listTitle = el("div", "mach-column-panel-subtitle");
     listTitle.textContent = this.core.getLocaleText("columnVisibility");
-    panel.appendChild(listTitle);
+    panel.append(el("div", "mach-column-panel-divider"), listTitle);
 
     if (!column) {
-      const search = el("input", "mach-column-workbench-search");
-      search.type = "search";
-      search.placeholder = this.core.getLocaleText("search");
-      search.setAttribute("aria-label", this.core.getLocaleText("search"));
+      const label = this.core.getLocaleText("search");
+      const search = el("input", "mach-column-workbench-search", { type: "search", placeholder: label, "aria-label": label });
       search.value = this.searchText;
       search.addEventListener("input", () => {
+        if (this.panel !== panel) return;
         this.searchText = search.value.trim().toLocaleLowerCase();
         this.renderColumnList(list, true);
       });
@@ -137,52 +143,51 @@ export class ColumnMenuService {
     this.panel = panel;
     this.anchor = anchor;
     this.detachPopup = openAnchoredDialog(panel, anchor, this.core.skeleton.root,
-      (focus) => this.close(focus), (target) => this.containsSelectTarget(target), () => this.closeOpenSelect(),
+      (focus) => this.close(focus), (target) => this.selectControls.some(control => control.contains(target)),
+      () => this.selectControls.some(control => control.close(true)),
       anchor !== this.standaloneAnchor);
     panel.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
   }
 
-  private rebuildListStates(): void {
-    if (!this.panel) return;
-    const list = this.panel.querySelector<HTMLElement>(".mach-column-panel-list");
-    if (list) this.renderColumnList(list, this.panel.classList.contains("mach-column-workbench"));
-  }
-
   private renderColumnList(list: HTMLElement, workbench: boolean): void {
     const api = this.core.api;
-    this.destroySelectControls(list);
+    this.destroySelectControls();
     list.replaceChildren();
-    const columns = this.core.columnModel.getColumns().filter((candidate) => {
-      if (candidate.isDetailToggle) return false;
-      if (!workbench || !this.searchText) return true;
-      const label = columnLabel(candidate);
-      return `${label} ${candidate.id}`.toLocaleLowerCase().includes(this.searchText);
-    });
-    for (const col of columns) {
+    const refresh = () => {
+      if (this.panel?.contains(list)) this.renderColumnList(list, workbench);
+    };
+    const allColumns = this.core.columnModel.getColumns();
+    const tools = workbench ? {
+      moves: indexWorkbenchMoves(allColumns),
+      pins: [
+        { value: "", label: this.core.getLocaleText("clearPin") },
+        { value: "left", label: this.core.getLocaleText("pinLeft") },
+        { value: "right", label: this.core.getLocaleText("pinRight") }
+      ]
+    } : undefined;
+    for (const col of allColumns) {
+      if (col.isDetailToggle) continue;
+      const name = columnLabel(col);
+      if (workbench && this.searchText && !`${name} ${col.id}`.toLocaleLowerCase().includes(this.searchText)) continue;
       const row = el("div", workbench ? "mach-column-workbench-item" : "mach-filter-set-item");
       const label = el("label", "mach-column-workbench-label");
-      const checkbox = el("input");
-      checkbox.type = "checkbox";
+      const checkbox = el("input", undefined, { type: "checkbox" });
       checkbox.checked = !col.hide;
       checkbox.disabled = col.hasCheckbox;
       checkbox.addEventListener("change", () => {
         api.columns.setVisible(col.id, checkbox.checked);
-        this.rebuildListStates();
+        refresh();
       });
       const text = el("span", "mach-column-workbench-name");
-      text.textContent = columnLabel(col);
-      text.title = `${text.textContent} (${col.id})`;
+      text.textContent = name;
+      text.title = `${name} (${col.id})`;
       label.append(checkbox, text);
       row.appendChild(label);
 
-      if (workbench) {
+      if (tools) {
         const pin = createSelectControl({
-          ariaLabel: `${text.textContent} ${this.core.getLocaleText("clearPin")}`,
-          options: [
-            { value: "", label: this.core.getLocaleText("clearPin") },
-            { value: "left", label: this.core.getLocaleText("pinLeft") },
-            { value: "right", label: this.core.getLocaleText("pinRight") }
-          ],
+          ariaLabel: `${name} ${tools.pins[0].label}`,
+          options: tools.pins,
           value: col.pinned ?? "",
           classNames: {
             root: "mach-column-workbench-pin-control",
@@ -191,49 +196,32 @@ export class ColumnMenuService {
           themeSource: this.core.skeleton.root,
           onChange: (value) => {
             api.columns.setPinned(col.id, value === "left" || value === "right" ? value : null);
-            this.rebuildListStates();
+            refresh();
           }
         });
         pin.trigger.disabled = !col.movable;
         pin.native.disabled = !col.movable;
-        this.selectControls.add(pin);
+        this.selectControls.push(pin);
         row.appendChild(pin.el);
 
-        const siblings = this.core.columnModel.getColumns().filter((candidate) =>
-          !candidate.hide &&
-          candidate.parentGroup === col.parentGroup &&
-          (col.parentGroup != null || candidate.pinned === col.pinned)
-        );
-        const position = siblings.indexOf(col);
+        const slot = tools.moves.get(col);
+        const position = slot?.index ?? -1;
         const move = (caption: string, next: number, disabled: boolean) => {
           const button = textButton("mach-column-workbench-move", caption, () => {
             api.columns.move(col.id, next);
-            this.rebuildListStates();
+            refresh();
           });
-          button.disabled = disabled || col.hide || !col.movable;
+          button.disabled = disabled || !col.movable;
           return button;
         };
-        row.append(move("↑", position - 1, position <= 0), move("↓", position + 1, position < 0 || position >= siblings.length - 1));
+        row.append(move("↑", position - 1, position <= 0), move("↓", position + 1, slot?.last ?? true));
       }
       list.appendChild(row);
     }
   }
 
-  private containsSelectTarget(target: Node): boolean {
-    for (const control of this.selectControls) if (control.contains(target)) return true;
-    return false;
-  }
-
-  private closeOpenSelect(): boolean {
-    for (const control of this.selectControls) if (control.close(true)) return true;
-    return false;
-  }
-
-  private destroySelectControls(container?: HTMLElement): void {
-    for (const control of this.selectControls) {
-      if (container && !container.contains(control.el)) continue;
-      control.destroy();
-      this.selectControls.delete(control);
-    }
+  private destroySelectControls(): void {
+    for (const control of this.selectControls) control.destroy();
+    this.selectControls.length = 0;
   }
 }

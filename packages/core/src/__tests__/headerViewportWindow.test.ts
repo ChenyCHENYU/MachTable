@@ -60,6 +60,33 @@ it("updates the same header window when a committed column width exposes more co
   expect(headerIds(grid)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5"]);
 });
 
+it("reveals a keyboard-focused header even when overscan has already mounted it", () => {
+  const { grid, viewport } = mount();
+  const header = grid.skeleton.headerRowContainers.center.querySelector<HTMLElement>('[data-col-id="c3"]')!;
+  header.focus();
+  header.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  expect((document.activeElement as HTMLElement).dataset.colId).toBe("c4");
+  expect(viewport.scrollLeft).toBe(80);
+});
+
+it("keeps the visible portion of an oversized cell when navigating or revealing it again", () => {
+  const { grid, viewport } = mount({
+    columnDefs: [{ field: "notes", width: 700 }, { field: "status", width: 80 }],
+    rowHeight: 600, rowData: [{ id: "one" }, { id: "two" }]
+  });
+  viewport.scrollLeft = 150;
+  viewport.scrollTop = 120;
+  const down = () => grid.skeleton.root.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })
+  );
+  down(); // Focus the first cell, whose bounds contain the entire viewport.
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([150, 120]);
+  down(); // Move to row two in the same wide column.
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([150, 600]);
+  grid.api.view.scrollToRow(1, "nearest");
+  expect(viewport.scrollTop).toBe(600);
+});
+
 it("updates grouped and pinned headers through the same passive viewport path", () => {
   const { grid, resize } = mount({ columnDefs: [
     { field: "left", pinned: "left", width: 80 },

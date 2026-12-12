@@ -492,9 +492,9 @@ export class HeaderRenderer {
   }
 
   private focusHeaderCell(column: Column): void {
+    this.core.columnModel.scrollColumnIntoView(column);
     let target = this.leafCells.find((cell) => cell.column.id === column.id);
     if (!target && !column.pinned) {
-      this.core.columnModel.scrollColumnIntoView(column);
       this.updateColumnWindow();
       target = this.leafCells.find((cell) => cell.column.id === column.id);
     }

@@ -683,7 +683,7 @@ export class GridApiImpl<TData = any> {
     const wait = normalizeFinite(options.asyncTransactionWaitMillis, 0, true);
     if (wait !== undefined) resolved.asyncTransactionWaitMillis = wait;
     this.updateDynamicRowHeight(options, effects);
-    this.updateRangeAndFeedbackOptions(options);
+    this.updateRangeAndFeedbackOptions(options, effects);
   }
 
   private updateDynamicRowHeight(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
@@ -693,13 +693,17 @@ export class GridApiImpl<TData = any> {
     effects.layout = true;
   }
 
-  private updateRangeAndFeedbackOptions(options: Partial<GridOptions<TData>>): void {
+  private updateRangeAndFeedbackOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
     if (options.enableRangeSelection != null) {
       resolved.enableRangeSelection = options.enableRangeSelection;
       if (!options.enableRangeSelection) this.clearRangeSelection();
     }
-    copyOptions(options, resolved, ["tooltipComponent"], true);
+    if (hasOwnOption(options, "tooltipComponent") && options.tooltipComponent !== resolved.tooltipComponent) {
+      if (!!options.tooltipComponent !== !!resolved.tooltipComponent) effects.cells = true;
+      resolved.tooltipComponent = options.tooltipComponent;
+      this.core.tooltipService.dismissCell();
+    }
     if (hasOwnOption(options, "headerTooltips") && options.headerTooltips !== resolved.headerTooltips) {
       resolved.headerTooltips = options.headerTooltips;
       this.core.tooltipService.refreshHeaders();

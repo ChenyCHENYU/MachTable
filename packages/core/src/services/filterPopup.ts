@@ -24,10 +24,6 @@ type ReadFilter = () => ColumnFilter | null;
 function isBlankMatch(match: string): boolean {
   return match === "blank" || match === "notBlank";
 }
-function setValueKey(value: string | number | null): string {
-  if (value === null) return "null:";
-  return `${typeof value}:${String(value)}`;
-}
 
 /** @internal Filter popup state stays with its owning grid. */
 export class FilterPopupService {
@@ -172,36 +168,21 @@ export class FilterPopupService {
   }
 
   private buildSetBody(panel: HTMLElement, column: Column, filter: ColumnFilter | null): ReadFilter {
-    const def = column.colDef;
-    const params = def.filterParams;
-    let values: (string | number | null)[];
-
-    if (params?.values) {
-      values = params.values;
-    } else {
-      const seen = new Set<string>();
-      values = [];
+    const params = column.colDef.filterParams;
+    const values = new Set(params?.values);
+    if (!params?.values) {
       const nodes = this.core.rowModel.getAllNodes();
       const cap = Math.min(nodes.length, params?.maxValues ?? 500);
-      for (let i = 0; i < cap; i++) {
-        const v = this.core.readCellValue(nodes[i], column);
-        const key = setValueKey(v == null ? null : v);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        values.push(v);
-      }
+      for (let i = 0; i < cap; i++) values.add(this.core.readCellValue(nodes[i], column) ?? null);
     }
 
-    const selected = new Set<string>(
-      (filter?.type === "set" ? filter.values : values).map(setValueKey)
-    );
+    const selected = new Set(filter?.type === "set" ? filter.values : values);
 
     const search = el("input", "mach-filter-input mach-filter-input--search");
     search.type = "text";
     search.placeholder = this.core.getLocaleText("search");
 
     const list = el("div", "mach-filter-set-list");
-    const valueByKey = new Map(values.map((value) => [setValueKey(value), value ?? null]));
 
     const renderList = (query: string) => {
       list.textContent = "";
@@ -209,14 +190,13 @@ export class FilterPopupService {
       for (const v of values) {
         const text = v == null ? this.core.getLocaleText("emptySetLabel") : String(v);
         if (q && !text.toLowerCase().includes(q)) continue;
-        const key = setValueKey(v);
         const label = el("label", "mach-filter-set-item");
         const cb = el("input");
         cb.type = "checkbox";
-        cb.checked = selected.has(key);
+        cb.checked = selected.has(v);
         cb.addEventListener("change", () => {
-          if (cb.checked) selected.add(key);
-          else selected.delete(key);
+          if (cb.checked) selected.add(v);
+          else selected.delete(v);
         });
         const span = el("span");
         span.textContent = text;
@@ -234,8 +214,8 @@ export class FilterPopupService {
     // Selection belongs to the popup, including values hidden by the search.
     return () => {
       const picked = [];
-      for (const [key, value] of valueByKey) if (selected.has(key)) picked.push(value);
-      return picked.length && picked.length < valueByKey.size ? { type: "set", values: picked } : null;
+      for (const value of values) if (selected.has(value)) picked.push(value);
+      return picked.length && picked.length < values.size ? { type: "set", values: picked } : null;
     };
   }
 

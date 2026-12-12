@@ -212,6 +212,17 @@ test("a hidden wide grid mounts only fixed panes, then reveals a bounded center 
   expect(await centerHeaders.count()).toBeLessThan(15);
   expect(await viewport.locator(".mach-cell").count()).toBeLessThan(500);
 
+  // Keyboard focus must reveal even a header already mounted by horizontal overscan.
+  await header("wide-0").focus();
+  for (let step = 0; step < 7; step++) await page.keyboard.press("ArrowRight");
+  await expect(header("wide-7")).toBeFocused();
+  await expect.poll(() => header("wide-7").evaluate(element => {
+    const scroller = document.querySelector<HTMLElement>(".mach-body-viewport--scroll")!;
+    const left = scroller.getBoundingClientRect().left;
+    const bounds = element.getBoundingClientRect();
+    return bounds.left >= left - 1 && bounds.right <= left + scroller.clientWidth + 1;
+  })).toBe(true);
+
   await viewport.evaluate(element => { element.scrollLeft = 8000; });
   await expect(header("wide-0")).toHaveCount(0);
   await expect(header("wide-100")).toBeVisible();

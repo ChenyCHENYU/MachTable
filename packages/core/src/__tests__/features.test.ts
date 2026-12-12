@@ -1016,11 +1016,14 @@ describe("locale", () => {
     }
   });
 
-  it("keeps numeric, string and null set-filter values distinct", () => {
+  it.each([
+    { source: "inferred", values: undefined },
+    { source: "configured", values: [1, "1", null, "1", null, 1] }
+  ])("keeps $source set-filter options distinct and removes duplicates", ({ values }) => {
     interface MixedRow { id: string; value: string | number | null }
     const host = createHost();
     const api = createGrid<MixedRow>(host, {
-      columnDefs: [{ field: "value", filter: "set" }],
+      columnDefs: [{ field: "value", filter: "set", filterParams: { values } }],
       rowData: [
         { id: "number", value: 1 },
         { id: "string", value: "1" },
@@ -1031,6 +1034,7 @@ describe("locale", () => {
     host.querySelector<HTMLButtonElement>(".mach-filter-btn")!.click();
     const panel = document.querySelector<HTMLElement>(".mach-filter-panel")!;
     const checkboxes = panel.querySelectorAll<HTMLInputElement>(".mach-filter-set-item input");
+    expect(checkboxes).toHaveLength(3);
     checkboxes[1].checked = false;
     checkboxes[1].dispatchEvent(new Event("change"));
     panel.querySelector<HTMLButtonElement>(".mach-filter-btn-apply")!.click();
@@ -1042,6 +1046,40 @@ describe("locale", () => {
 });
 
 describe("column workbench", () => {
+  it("reads the column model once per list build and moves a search result within its visible siblings", () => {
+    const host = createHost();
+    const grid = new GridCore<Row>(host, {
+      rowNumber: false,
+      columnDefs: [
+        ...Array.from({ length: 40 }, (_, i) => ({ colId: `root-${i}`, field: "name" })),
+        { groupId: "metrics", children: [
+          { colId: "earlier", field: "score" }, { colId: "hidden", field: "id", hide: true }, { colId: "target", field: "dept" }
+        ] },
+        { colId: "fixed", field: "id", pinned: "right" }
+      ]
+    });
+    try {
+      const reads = vi.spyOn(grid.columnModel, "getColumns");
+      grid.api.columns.openWorkbench();
+      expect(reads).toHaveBeenCalledTimes(1);
+      const panel = document.querySelector<HTMLElement>(".mach-column-workbench")!;
+      const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+      search.value = "target";
+      reads.mockClear();
+      search.dispatchEvent(new Event("input"));
+      expect(reads).toHaveBeenCalledTimes(1);
+      const moves = () => [...panel.querySelectorAll<HTMLButtonElement>(".mach-column-workbench-move")];
+      expect(moves().map(button => button.disabled)).toEqual([false, true]);
+      moves()[0]!.click();
+      expect(moves().map(button => button.disabled)).toEqual([true, false]);
+      expect(grid.columnModel.getColumns().slice(-4).map(column => column.id))
+        .toEqual(["target", "hidden", "earlier", "fixed"]);
+    } finally {
+      grid.destroy();
+      host.remove();
+    }
+  });
+
   it("searches, pins, reorders and closes through the public API", () => {
     const host = createHost();
     const api = createGrid<Row>(host, {

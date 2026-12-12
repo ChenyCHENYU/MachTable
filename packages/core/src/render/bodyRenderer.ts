@@ -13,7 +13,7 @@ import { RowDragController } from "../services/rowDragController";
 import { applyRowAppearance, resolveRowAppearance } from "./rowAppearance";
 import { VariableSizeIndex } from "../services/variableSizeIndex";
 import { VirtualScrollCoordinates } from "./virtualScrollCoordinates";
-import { bindListeners, el, clamp } from "../lib/dom";
+import { bindListeners, el, clamp, nearestScrollOffset } from "../lib/dom";
 import { PANES, showGridOverlay } from "./skeleton";
 import { renderDataCell, cleanupCellContent, applyCellClasses, cellAlignmentClass, formatCellValue, formatCellValueWith, defaultFormat, createCellValueParams } from "./cellContent";
 import {
@@ -1952,8 +1952,7 @@ export class BodyRenderer {
     } else if (position === "middle") {
       target = rowTop - (viewportHeight - (rowBottom - rowTop)) / 2;
     } else {
-      if (rowTop < scrollTop) target = rowTop;
-      else if (rowBottom > scrollTop + viewportHeight) target = rowBottom - viewportHeight;
+      target = nearestScrollOffset(scrollTop, rowTop, rowBottom, viewportHeight);
     }
 
     const maxScroll = Math.max(0, this.rowTop(rowCount) - viewportHeight);

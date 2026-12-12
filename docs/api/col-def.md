@@ -52,7 +52,7 @@
 | `cellRendererParams` | `Record<string, any>` | 渲染器参数通道（→ `params.rendererParams`），见[操作列与状态列](/recipes/action-columns) |
 | `cellClass` | `string \| string[] \| (p) => …` | 附加类名 |
 | `cellStyle` | `CSSObject \| (p) => CSSObject` | 动态行内样式（条件标红等；变更自动清理旧值） |
-| `tooltipValueGetter` | `(p) => string \| null` | 覆盖默认 title（默认为格式化文本） |
+| `tooltipValueGetter` | `(p) => string \| null` | 自定义原生提示文案，默认使用格式化文本。正文启用 `tooltipComponent` 时由该组件展示提示 |
 | `wrapText` | `boolean` | 单元格自动换行（配合 `getRowHeight`） |
 | `type` | `string \| string[]` | 从全局 `columnTypes` 解析一个或多个语义类型；从左到右合并，当前列字段最终覆盖 |
 

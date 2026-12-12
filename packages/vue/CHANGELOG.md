@@ -1,5 +1,12 @@
 # @agile-team/mach-table-vue
 
+## 0.42.17
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.17
+
 ## 0.42.16
 
 ### Patch Changes

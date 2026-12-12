@@ -32,6 +32,8 @@ createGrid(host, {
 | 空格键 | 选中焦点行 |
 | Ctrl/Cmd + A | 全选 |
 
+在随机分块数据源中，Shift 范围选择只勾选区间内已加载且允许选择的行。跨过未加载的分块不会额外请求数据。
+
 ## 点行联动详情，勾选批量操作
 
 主从表用 `rowClicked` 切换明细，用 `selectOnRowClick: false` 保留独立的批量勾选。
@@ -68,7 +70,7 @@ rowSelection: "single"
 }
 ```
 
-禁选行：复选框 disabled、点击行不选中、`selectAll` / 分组级联 / 树形级联自动跳过。
+禁选行：复选框 disabled、点击行不选中、`selectAll` / 分组级联 / 树形级联自动跳过。树表刷新或提交行事务后，组件按最新数据重新计算级联勾选，禁选父行也不会进入批量操作。
 
 ## 编程式 API
 

@@ -1,5 +1,5 @@
 import type { Column } from "./column";
-import { clamp } from "../lib/dom";
+import { clamp, nearestScrollOffset } from "../lib/dom";
 
 function findBoundary(values: Float64Array, target: number, afterEqual = false): number {
   let low = 0;
@@ -65,7 +65,8 @@ export class ColumnViewportIndex {
     if (index < 0 || index >= this.columnStartOffsets.length - 1) return;
     const left = this.offsetAt(index);
     const right = this.offsetAt(index + 1);
-    if (left < viewport.scrollLeft) viewport.scrollLeft = left;
-    else if (right > viewport.scrollLeft + viewport.clientWidth) viewport.scrollLeft = right - viewport.clientWidth;
+    const current = viewport.scrollLeft;
+    const next = nearestScrollOffset(current, left, right, viewport.clientWidth);
+    if (next !== current) viewport.scrollLeft = next;
   }
 }

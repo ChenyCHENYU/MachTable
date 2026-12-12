@@ -107,6 +107,12 @@ export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+/** Nearest offset that shows the item, or keeps the viewport inside an oversized item. */
+export function nearestScrollOffset(offset: number, start: number, end: number, viewportSize: number): number {
+  const endAligned = end - viewportSize;
+  return clamp(offset, Math.min(start, endAligned), Math.max(start, endAligned));
+}
+
 /** Keep interactive overlays in the modal's stacking and focus scope. */
 export function mountPortal(panel: HTMLElement, anchor: Element, source: HTMLElement | null): void {
   const modal = '[aria-modal="true"],dialog[open]';

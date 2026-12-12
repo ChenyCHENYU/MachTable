@@ -102,7 +102,11 @@ export class SelectionService {
       }
       if (this.anchorId != null && !model.getNodeById(this.anchorId)) this.anchorId = null;
     }
-    const policy = lazyParent ? this.findSelectableColumn() ?? null : null;
+    if (this.selectedIds.size === 0) {
+      this.indeterminateIds.clear();
+      return;
+    }
+    const policy = model.isTree ? this.findSelectableColumn() ?? null : null;
     if (inheritSelection && lazyParent && this.selectedIds.has(lazyParent.id)) {
       this.applySelectionChanges([lazyParent], true, policy);
     }
@@ -168,9 +172,15 @@ export class SelectionService {
     if (!anchor || anchor.rowIndex < 0 || node.rowIndex < 0) return false;
     const start = Math.min(anchor.rowIndex, node.rowIndex);
     const end = Math.max(anchor.rowIndex, node.rowIndex);
+    const rows = this.core.rowModel.getDisplayedRows();
+    // Random-access blocks use absolute row indexes in a sparse, loaded-only projection.
+    if (this.core.rowModel.isBlockDatasource) {
+      this.applySelection(rows.filter(row => row.rowIndex >= start && row.rowIndex <= end));
+      return true;
+    }
     const nodes = [];
     for (let index = start; index <= end; index++) {
-      const row = this.core.rowModel.getDisplayedRow(index);
+      const row = rows[index];
       if (isDataRow(row)) {
         nodes.push(row);
       }
