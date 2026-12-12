@@ -21,6 +21,16 @@ export const ICON_PATHS = {
 export type BuiltInActionIcon = keyof typeof ICON_PATHS;
 
 /** Wraps package-owned path markup in the shared monochrome SVG style. */
-export function iconSvg(path: string, size = 14): string {
-  return `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+export function iconSvg(path: string, size = 14, stroke = 1.5): string {
+  return `<svg viewBox="0 0 16 16" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 }
+
+export const FILTER_ICON = /* @__PURE__ */ iconSvg('<path d="M2 3.5h12L9.5 8v4.5L6.5 14V8L2 3.5z"/>', 12);
+
+export const SORT_ASC_ICON =
+  '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><path d="M8 3l4 5H4l4-5z"/></svg>';
+
+export const SORT_DESC_ICON =
+  '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><path d="M8 13l4-5H4l4 5z"/></svg>';
+
+export const COLUMN_TOOLS_ICON = /* @__PURE__ */ iconSvg('<path d="M2 4h3m3 0h6M2 8h7m3 0h2M2 12h1m3 0h8"/><circle cx="6.5" cy="4" r="1.35"/><circle cx="10.5" cy="8" r="1.35"/><circle cx="4.5" cy="12" r="1.35"/>', 12, 1.35);

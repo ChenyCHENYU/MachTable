@@ -220,7 +220,16 @@ export function useMachTableQuery<
     }
   };
 
-  const retry = async (): Promise<void> => { await load(); };
+  // An explicit reload can consume an invalidation before Vue's batched load.
+  let sourceScope: ReturnType<typeof effectScope>;
+  const retry = async (): Promise<void> => {
+    if (disposed) return;
+    if (!sourceScope.active || handledQuickFilterText !== quickFilterText.value) {
+      consumeCriteria();
+      page.value = 1;
+    }
+    await load();
+  };
 
   const scheduleLoad = (): void => {
     page.value = 1;
@@ -319,13 +328,14 @@ export function useMachTableQuery<
     if (disposed) return false;
     const submitted = { value: snapshotQueryValue(query) };
     submittedQuery = submitted;
-    observeSource();
     page.value = 1;
     if (submittedQuery !== submitted) return false;
-    if (options.clearSelectionOnQueryChange !== false) selection.state.clearSelection();
+    consumeCriteria();
     return submittedQuery === submitted && load();
   };
   const reset = async (): Promise<void> => {
+    if (disposed) return;
+    if (!sourceScope.active) observeSource();
     suppressGridEvents = true;
     try {
       page.value = 1;
@@ -345,8 +355,13 @@ export function useMachTableQuery<
     }
     await load();
   };
-  const onCriteriaChanged = (): void => {
+  function consumeCriteria(): void {
+    if (!sourceScope.active) observeSource();
+    handledQuickFilterText = quickFilterText.value;
     if (options.clearSelectionOnQueryChange !== false) selection.state.clearSelection();
+  }
+  const onCriteriaChanged = (): void => {
+    consumeCriteria();
     scheduleLoad();
   };
 
@@ -354,7 +369,6 @@ export function useMachTableQuery<
     // A mounted grid can report the changed prop before gridReady. Give its
     // event the first chance to load, while keeping headless query use working.
     if (suppressGridEvents || value === handledQuickFilterText) return;
-    handledQuickFilterText = value;
     onCriteriaChanged();
   }, { flush: automatic ? "post" : "sync" });
   onScopeDispose(() => {
@@ -364,21 +378,17 @@ export function useMachTableQuery<
     api = null;
   });
 
-  // 先建立内部观察与清理归属；首次 request 可能同步销毁当前作用域。
-  let sourceScope: ReturnType<typeof effectScope>;
   function observeSource(): void {
-    // A previous change can still be in Vue's batched watcher queue. Observe from the
-    // submission boundary so a later deep mutation in this same tick still wins.
-    sourceScope?.stop();
-    sourceScope = effectScope(true);
-    sourceScope.run(() => watch(
-      () => resolveSource<TQuery>(options.query),
-      () => {
-        submittedQuery = undefined;
-        onCriteriaChanged();
-      },
-      { deep: true }
-    ));
+    // Stop on the first write so large forms are traversed once per batch.
+    // A submit/reload rearms observation immediately, so later writes still win.
+    const owner = sourceScope = effectScope(true);
+    owner.run(() => watch(() => resolveSource<TQuery>(options.query), () => {
+      owner.stop();
+      submittedQuery = undefined;
+      void nextTick(() => {
+        if (!disposed && sourceScope === owner) onCriteriaChanged();
+      });
+    }, { deep: true, flush: "sync" }));
   }
   observeSource();
   if (automatic && options.immediate !== false) void load();

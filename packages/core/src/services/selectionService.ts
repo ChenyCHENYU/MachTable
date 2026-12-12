@@ -61,7 +61,7 @@ export class SelectionService {
 
   private findSelectableColumn() {
     return this.core.columnModel
-      .getOrderedVisible()
+      .getColumns()
       .find((column) => column.hasCheckbox && column.colDef.selectable != null);
   }
 
@@ -78,6 +78,7 @@ export class SelectionService {
   }
 
   restoreSelection(ids: readonly string[]): void {
+    this.anchorId = null;
     const requested = new Set(ids);
     const policy = this.findSelectableColumn() ?? null;
     const nodes = this.core.rowModel
@@ -97,9 +98,7 @@ export class SelectionService {
       this.selectedIds.clear();
       this.anchorId = null;
     } else {
-      for (const id of this.selectedIds) {
-        if (!model.getNodeById(id)) this.selectedIds.delete(id);
-      }
+      this.reconcileRows(this.selectedIds);
       if (this.anchorId != null && !model.getNodeById(this.anchorId)) this.anchorId = null;
     }
     if (this.selectedIds.size === 0) {
@@ -120,8 +119,19 @@ export class SelectionService {
     if (this.anchorId === id) this.anchorId = null;
   }
 
-  onRowDataChanged(id: string, before: unknown, after: unknown): void {
-    if (before !== after && this.selectedIds.has(id)) this.dataSelectionDirty = true;
+  /** Recheck committed rows only. Off-page selections stay intact. */
+  reconcileRows(ids: Iterable<string>): void {
+    if (!this.selectedIds.size) return;
+    const policy = this.findSelectableColumn() ?? null;
+    for (const id of ids) {
+      if (!this.selectedIds.has(id)) continue;
+      this.dataSelectionDirty = true;
+      const node = this.core.rowModel.getNodeById(id);
+      if (!node || !this.isSelectable(node, policy)) {
+        this.onRowRemoved(id);
+        if (node) node.selected = false;
+      }
+    }
   }
 
   /** Data projection is observable, but is never a new user selection intent. */
@@ -199,11 +209,11 @@ export class SelectionService {
     this.anchorId = node.id;
   }
 
-  selectAll(filteredOnly = true): void {
+  selectAll(filteredOnly = true, selected = true): void {
     const mode = this.core.gridOptions.rowSelection;
     if (mode === "none") return;
     const candidates = filteredOnly ? this.core.rowModel.getDisplayedRows() : this.core.rowModel.getAllNodes();
-    this.applySelection(candidates.filter(isDataRow));
+    this.applySelection(candidates.filter(isDataRow), selected);
   }
 
   deselectAll(): void {
@@ -271,6 +281,10 @@ export class SelectionService {
     return refreshIndexes;
   }
 
+  private canReplaceSelection(nodes: RowNode[], selected: boolean, policy: Column | null): boolean {
+    return selected || !nodes.length || nodes.some(node => this.isSelectable(node, policy));
+  }
+
   applySelection(nodes: RowNode[], selected = true, clearOthers = false): void {
     const mode = this.core.gridOptions.rowSelection;
     const policy = this.findSelectableColumn() ?? null;
@@ -280,8 +294,9 @@ export class SelectionService {
     if (nodes.length > 0 && eligible.length === 0) return;
     const before = new Set(this.selectedIds);
     const replace = selected && mode === "single" && eligible.length > 0;
-    if (replace || (clearOthers && (selected || !nodes.length || nodes.some(node => this.isSelectable(node, policy))))) this.selectedIds.clear();
+    if (replace || (clearOthers && this.canReplaceSelection(nodes, selected, policy))) this.selectedIds.clear();
     this.applySelectionChanges(eligible, selected, policy);
+    if (!this.selectedIds.size) this.anchorId = null;
     const prevIndeterminate = new Set(this.indeterminateIds);
 
     this.recomputeTriState(policy);

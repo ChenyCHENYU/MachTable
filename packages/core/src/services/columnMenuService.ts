@@ -1,48 +1,19 @@
 import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "./column";
 import { el, setStyles, textButton } from "../lib/dom";
-import { openAnchoredDialog } from "../lib/anchoredDialog";
+import { HeaderPopup } from "./headerPopup";
 import type { MachTableLocaleKey } from "../lib/locale";
-import { createSelectControl, type SelectControl } from "../lib/selectControl";
 
 type ColumnMenuContext = Pick<
   GridCore<any>,
   "columnModel" | "api" | "getLocaleText" | "gridOptions" | "skeleton"
 >;
 
-// Grouped leaves move among their siblings; root leaves move within their pinned pane.
-function indexWorkbenchMoves(columns: readonly Column[]) {
-  type Position = { index: number; last: boolean };
-  const lastByGroup = new Map<Column["parentGroup"] | Column["pinned"], Position>();
-  const moves = new Map<Column, Position>();
-  for (const column of columns) {
-    if (column.hide) continue;
-    const key = column.parentGroup ?? column.pinned;
-    const previous = lastByGroup.get(key);
-    if (previous) previous.last = false;
-    const current = { index: previous ? previous.index + 1 : 0, last: true };
-    moves.set(column, current);
-    lastByGroup.set(key, current);
-  }
-  return moves;
-}
-
 /** @internal The column menu service stays behind the column facade. */
-export class ColumnMenuService {
-  private panel: HTMLElement | null = null;
-  private anchor: HTMLElement | null = null;
-  private detachPopup?: (restoreFocus?: boolean) => void;
-  private standaloneAnchor: HTMLElement | null = null;
+export class ColumnMenuService extends HeaderPopup {
   private searchText = "";
-  private selectControls: SelectControl[] = [];
 
-  constructor(private core: ColumnMenuContext) {}
-
-  toggle(column: Column, anchor: HTMLElement): void {
-    const wasOpen = this.anchor === anchor;
-    this.close();
-    if (!wasOpen) this.open(column, anchor);
-  }
+  constructor(private core: ColumnMenuContext) { super(); }
 
   openStandalone(anchor?: HTMLElement): void {
     this.close();
@@ -58,20 +29,7 @@ export class ColumnMenuService {
     this.open(null, anchor);
   }
 
-  close(restoreFocus = false): void {
-    this.destroySelectControls();
-    this.standaloneAnchor?.remove();
-    this.standaloneAnchor = this.panel = this.anchor = null;
-    const detach = this.detachPopup;
-    this.detachPopup = undefined;
-    detach?.(restoreFocus);
-  }
-
-  destroy(): void {
-    this.close();
-  }
-
-  private open(column: Column | null, anchor: HTMLElement): void {
+  protected open(column: Column | null, anchor: HTMLElement): void {
     const api = this.core.api;
     const caption = column ? columnLabel(column) : this.core.getLocaleText("columnSettings");
     const panel = el("div", "mach-filter-panel mach-column-panel", {
@@ -140,31 +98,41 @@ export class ColumnMenuService {
     );
     panel.appendChild(footer);
 
-    this.panel = panel;
-    this.anchor = anchor;
-    this.detachPopup = openAnchoredDialog(panel, anchor, this.core.skeleton.root,
-      (focus) => this.close(focus), (target) => this.selectControls.some(control => control.contains(target)),
-      () => this.selectControls.some(control => control.close(true)),
-      anchor !== this.standaloneAnchor);
-    panel.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+    this.mount(panel, anchor, this.core.skeleton.root);
   }
 
   private renderColumnList(list: HTMLElement, workbench: boolean): void {
     const api = this.core.api;
-    this.destroySelectControls();
+    this.clearControls();
     list.replaceChildren();
-    const refresh = () => {
-      if (this.panel?.contains(list)) this.renderColumnList(list, workbench);
-    };
     const allColumns = this.core.columnModel.getColumns();
     const tools = workbench ? {
-      moves: indexWorkbenchMoves(allColumns),
+      rows: new Map<Column, { row: HTMLElement; up: HTMLButtonElement; down: HTMLButtonElement }>(),
+      moves: this.core.columnModel.indexMoves(),
       pins: [
         { value: "", label: this.core.getLocaleText("clearPin") },
         { value: "left", label: this.core.getLocaleText("pinLeft") },
         { value: "right", label: this.core.getLocaleText("pinRight") }
       ]
     } : undefined;
+    // Keep the controls and native focus alive. Only a move changes DOM order.
+    const refresh = (reorder = false) => {
+      if (!tools || !this.panel?.contains(list)) return;
+      tools.moves = this.core.columnModel.indexMoves();
+      let cursor = list.firstElementChild;
+      for (const col of this.core.columnModel.getColumns()) {
+        const controls = tools.rows.get(col);
+        if (!controls) continue;
+        const { row, up, down } = controls;
+        const slot = tools.moves.get(col);
+        const first = !col.movable || !slot?.index;
+        const last = !col.movable || !slot || slot.last;
+        if (first !== up.disabled) up.disabled = first;
+        if (last !== down.disabled) down.disabled = last;
+        if (reorder && row !== cursor) list.insertBefore(row, cursor);
+        cursor = row.nextElementSibling;
+      }
+    };
     for (const col of allColumns) {
       if (col.isDetailToggle) continue;
       const name = columnLabel(col);
@@ -185,7 +153,7 @@ export class ColumnMenuService {
       row.appendChild(label);
 
       if (tools) {
-        const pin = createSelectControl({
+        const pin = this.select({
           ariaLabel: `${name} ${tools.pins[0].label}`,
           options: tools.pins,
           value: col.pinned ?? "",
@@ -201,27 +169,25 @@ export class ColumnMenuService {
         });
         pin.trigger.disabled = !col.movable;
         pin.native.disabled = !col.movable;
-        this.selectControls.push(pin);
         row.appendChild(pin.el);
 
         const slot = tools.moves.get(col);
-        const position = slot?.index ?? -1;
-        const move = (caption: string, next: number, disabled: boolean) => {
-          const button = textButton("mach-column-workbench-move", caption, () => {
-            api.columns.move(col.id, next);
-            refresh();
+        const move = (step: number) => {
+          const button = textButton("mach-column-workbench-move", step < 0 ? "↑" : "↓", () => {
+            const target = tools.moves.get(col);
+            if (!target) return;
+            api.columns.move(col.id, target.index + step);
+            refresh(true);
+            (button.disabled ? checkbox : button).focus({ preventScroll: true });
           });
-          button.disabled = disabled || !col.movable;
+          button.disabled = !col.movable || !slot || (step < 0 ? !slot.index : slot.last);
           return button;
         };
-        row.append(move("↑", position - 1, position <= 0), move("↓", position + 1, slot?.last ?? true));
+        const up = move(-1), down = move(1);
+        tools.rows.set(col, { row, up, down });
+        row.append(up, down);
       }
       list.appendChild(row);
     }
-  }
-
-  private destroySelectControls(): void {
-    for (const control of this.selectControls) control.destroy();
-    this.selectControls.length = 0;
   }
 }

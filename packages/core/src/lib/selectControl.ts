@@ -1,4 +1,4 @@
-import { bindDismissListeners, el, mountPortal, nextUid, positionAnchoredPortal, unmountThemedPortal } from "./dom";
+import { bindDismissListeners, el, textButton, mountPortal, nextUid, positionAnchoredPortal, unmountThemedPortal } from "./dom";
 import { trackAnchoredPortal } from "./anchoredDialog";
 
 export interface SelectControlOption {
@@ -102,31 +102,24 @@ function selectedIndex(options: readonly SelectControlOption[], value: string): 
 }
 
 export function createSelectControl(config: SelectControlOptions): SelectControl {
-  const root = el("div", classNames("mach-select-control", config.classNames?.root));
-  const native = el("select", classNames("mach-select-native", config.classNames?.native));
-  native.hidden = true;
-  native.tabIndex = -1;
-  native.setAttribute("aria-hidden", "true");
-
-  const trigger = el("button", classNames("mach-select-trigger", config.classNames?.trigger));
-  trigger.type = "button";
-  trigger.setAttribute("role", "combobox");
-  trigger.setAttribute("aria-haspopup", "listbox");
-  trigger.setAttribute("aria-expanded", "false");
-  trigger.setAttribute("aria-label", config.ariaLabel);
-  const valueLabel = el("span", classNames("mach-select-value", config.classNames?.value));
-  const caret = el("span", classNames("mach-select-caret", config.classNames?.caret));
-  caret.setAttribute("aria-hidden", "true");
+  const classes = config.classNames ?? {};
+  const root = el("div", classNames("mach-select-control", classes.root));
+  const native = el("select", classNames("mach-select-native", classes.native), {
+    hidden: "", tabindex: "-1", "aria-hidden": "true"
+  });
+  const listbox = el("div", classNames("mach-select-listbox", classes.listbox), {
+    id: nextUid("mach-select-listbox"), role: "listbox", "aria-hidden": "true"
+  });
+  const trigger = el("button", classNames("mach-select-trigger", classes.trigger), {
+    type: "button", role: "combobox", "aria-haspopup": "listbox", "aria-expanded": "false",
+    "aria-label": config.ariaLabel, "aria-controls": listbox.id
+  });
+  const valueLabel = el("span", classNames("mach-select-value", classes.value));
+  const caret = el("span", classNames("mach-select-caret", classes.caret), { "aria-hidden": "true" });
   trigger.append(valueLabel, caret);
-
-  const listbox = el("div", classNames("mach-select-listbox", config.classNames?.listbox));
-  listbox.id = nextUid("mach-select-listbox");
-  listbox.setAttribute("role", "listbox");
-  listbox.setAttribute("aria-hidden", "true");
-  trigger.setAttribute("aria-controls", listbox.id);
   root.append(native, trigger);
 
-  let options = [...config.options];
+  let options = config.options;
   let items: HTMLButtonElement[] = [];
   let activeIndex = -1;
   let destroyed = false;
@@ -138,8 +131,7 @@ export function createSelectControl(config: SelectControlOptions): SelectControl
   const isOpen = (): boolean => listbox.classList.contains("mach-select-listbox--open");
 
   const sync = (): void => {
-    const option = options.find((candidate) => candidate.value === native.value);
-    valueLabel.textContent = option?.label ?? native.value;
+    valueLabel.textContent = options[native.selectedIndex]?.label ?? native.value;
     items.forEach((item, index) => {
       const selected = options[index]?.value === native.value;
       item.setAttribute("aria-selected", selected ? "true" : "false");
@@ -181,6 +173,7 @@ export function createSelectControl(config: SelectControlOptions): SelectControl
     activateSelect({ owner, close, contains });
     activeIndex = selectedIndex(options, native.value);
     if (activeIndex < 0) activeIndex = nextEnabledIndex(options, -1, 1);
+    if (!items.length) renderItems();
     mountPortal(listbox, trigger, owner);
     listbox.classList.add("mach-select-listbox--open");
     listbox.setAttribute("aria-hidden", "false");
@@ -201,29 +194,33 @@ export function createSelectControl(config: SelectControlOptions): SelectControl
     native.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
-  const rebuild = (nextOptions: readonly SelectControlOption[], value?: string): void => {
-    options = [...nextOptions];
-    native.replaceChildren();
-    listbox.replaceChildren();
+  // Most workbench pin controls are never opened. Materialize only the active listbox.
+  const renderItems = () => {
     items = options.map((option, index) => {
-      const nativeOption = el("option");
-      nativeOption.value = option.value;
-      nativeOption.textContent = option.label;
-      nativeOption.disabled = option.disabled === true;
-      native.appendChild(nativeOption);
-      const item = el("button", classNames("mach-select-option", config.classNames?.option));
+      const item = textButton(classNames("mach-select-option", classes.option), option.label, () => choose(index));
       item.id = `${listbox.id}-option-${index}`;
-      item.type = "button";
       item.tabIndex = -1;
       item.dataset.value = option.value;
       item.disabled = option.disabled === true;
       item.setAttribute("role", "option");
-      item.textContent = option.label;
-      item.addEventListener("mousedown", (event) => event.preventDefault());
-      item.addEventListener("click", () => choose(index));
+      item.addEventListener("mousedown", event => event.preventDefault());
       listbox.appendChild(item);
       return item;
     });
+  };
+
+  const rebuild = (nextOptions: readonly SelectControlOption[], value?: string): void => {
+    options = [...nextOptions];
+    native.replaceChildren();
+    for (const option of options) {
+      const child = el("option", undefined, { value: option.value });
+      child.textContent = option.label;
+      child.disabled = option.disabled === true;
+      native.appendChild(child);
+    }
+    listbox.replaceChildren();
+    items = [];
+    if (isOpen()) renderItems();
     const fallback = options.find((option) => !option.disabled)?.value ?? "";
     native.value = value != null && options.some((option) => option.value === value) ? value : fallback;
     activeIndex = selectedIndex(options, native.value);

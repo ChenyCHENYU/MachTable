@@ -171,6 +171,8 @@ Delete / 剪切清空沿用 `null` 候选值，经过 `validate` 和 setter，�
 
 ## 自定义编辑器
 
+`getValue()` 抛错时，`await api.editing.commit()` 返回 `false`。整行编辑会先读取所有字段，读取失败时不写入其他字段。保留输入并提示用户修正后再提交。切换其他列的显示或固定状态时，仍在可见范围内的编辑单元格保留草稿。
+
 实现 `ICellEditor` 接口即可，返回 `{ el, getValue, focus?, destroy? }`：
 
 ```ts

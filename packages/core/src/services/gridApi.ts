@@ -31,7 +31,6 @@ import { optionArray, copyOptions, hasOwnOption, normalizeFinite, normalizePersi
 import { fitColumnWidths } from "../lib/layout";
 import { abortable, createAbortError } from "../lib/abortable";
 import { validateTreeData } from "./rowModel";
-import { createSaveSnapshot, normalizeBatchSaveResult } from "../lib/batchSave";
 import {
   createGridColumnsApi,
   createGridDiagnosticsApi,
@@ -201,7 +200,7 @@ export class GridApiImpl<TData = any> {
       if (entry.signal && entry.onAbort) entry.signal.removeEventListener("abort", entry.onAbort);
       if (entry.aborted) continue;
       if (current && entry.revision === revision) entry.resolve();
-      else entry.reject(createAbortError(undefined, "The table data changed before the transaction could complete"));
+      else entry.reject(createAbortError(undefined, "Data changed during transaction"));
     }
   }
 
@@ -236,15 +235,13 @@ export class GridApiImpl<TData = any> {
   }
 
   setColumnVisibility(colId: string, visible: boolean): void {
-    if (this.core.isDisposed()) return;
-    this.core.columnModel.setColumnVisibility(colId, visible);
+    if (this.core.isDisposed() || !this.core.columnModel.setColumnVisibility(colId, visible)) return;
     this.core.onColumnsStructureChanged();
     this.core.emit("columnVisibilityChanged", { colId, visible });
   }
 
   setColumnPinned(colId: string, pinned: "left" | "right" | null): void {
-    if (this.core.isDisposed()) return;
-    this.core.columnModel.setColumnPinned(colId, pinned);
+    if (this.core.isDisposed() || !this.core.columnModel.setColumnPinned(colId, pinned)) return;
     this.commitColumnState();
   }
 
@@ -366,22 +363,6 @@ export class GridApiImpl<TData = any> {
       if (isDataRow(node) && selection.isSelected(node.id) && node.data) rows.push(node.data);
     }
     return rows;
-  }
-
-  async saveEditingChanges(
-    handler: import("../types/api").SaveChangesHandler<TData>,
-    rowIds?: readonly string[]
-  ): Promise<import("../types/api").GridBatchSaveResult<TData>> {
-    const snapshot = createSaveSnapshot(this.core.changeTracker.getChanges(), rowIds);
-    if (snapshot.length === 0) return { submitted: [], saved: [], failures: [], conflicts: [] };
-    const revision = this.core.rowModel.getDataRevision();
-    const result = normalizeBatchSaveResult(snapshot, await handler(snapshot));
-    // A completed request still belongs to its submitted data scope, even when
-    // the same grid instance now displays replacement rows with the same IDs.
-    if (!this.core.isDisposed() && revision === this.core.rowModel.getDataRevision()) {
-      this.core.changeTracker.acknowledge(result.saved);
-    }
-    return result;
   }
 
   setPinnedRows(position: "top" | "bottom", rows: TData[] | null): void {
@@ -1087,7 +1068,7 @@ export class GridApiImpl<TData = any> {
     if (this.core.isDisposed()) return;
     const state = normalizeGridState(input);
     if (!state) {
-      this.core.reportError(new TypeError("[MachTable] GridState must use the current version 2 schema."), "gridState.apply");
+      this.core.reportError(new TypeError("[MachTable] GridState v2 required"), "gridState.apply");
       return;
     }
     const all: readonly GridStateSection[] = ["columns", "sort", "filter", "pagination", "selection", "expansion"];

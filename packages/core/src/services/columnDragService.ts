@@ -20,6 +20,7 @@ interface ColumnDragState {
   startScrollLeft: number;
   fromIndex: number;
   columns: readonly Column[];
+  moves: ReturnType<ColumnDragContext["columnModel"]["indexMoves"]>;
   ghostRect: DOMRect;
   ghostScaleX: number;
   ghostScaleY: number;
@@ -69,7 +70,9 @@ export class ColumnDragService {
   private startDrag(e: PointerEvent, column: Column): void {
     const pane = this.core.columnModel.paneOf(column);
     const cellEl = this.core.headerRenderer.getCellElement(column.id, pane);
-    if (!cellEl || !cellEl.parentElement) {
+    const columns = this.core.columnModel.getPaneColumns(pane);
+    const fromIndex = columns.indexOf(column);
+    if (!cellEl?.parentElement || fromIndex < 0) {
       this.destroy();
       return;
     }
@@ -82,7 +85,6 @@ export class ColumnDragService {
     cellEl.classList.add("mach-header-cell--dragging");
     this.core.skeleton.root.classList.add("mach-root--dragging");
     const container = this.core.skeleton.headerRowContainers[pane];
-    const columns = this.core.columnModel.getPaneColumns(pane);
     const ghostRect = ghost.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
     this.dragging = {
@@ -95,7 +97,8 @@ export class ColumnDragService {
       containerLeft: containerRect.left,
       containerScale: containerRect.width ? container.offsetWidth / containerRect.width || 1 : 1,
       startScrollLeft: this.core.skeleton.bodyViewports.center.scrollLeft,
-      fromIndex: columns.indexOf(column),
+      fromIndex,
+      moves: this.core.columnModel.indexMoves(),
       columns,
       ghostRect,
       ghostScaleX: ghostRect.width ? ghost.offsetWidth / ghostRect.width || 1 : 1,
@@ -137,7 +140,9 @@ export class ColumnDragService {
     const widths = model.paneWidths[dragging.pane];
     const index = widths.indexAt(x);
     const target = x < (widths.offsetAt(index) + widths.offsetAt(index + 1)) / 2 ? index : index + 1;
-    dragging.targetIndex = target > dragging.fromIndex ? target - 1 : target;
+    const sibling = dragging.columns[target > dragging.fromIndex ? target - 1 : target];
+    dragging.targetIndex = sibling.parentGroup === dragging.column.parentGroup ? dragging.moves.get(sibling)!.index : -1;
+    dragging.indicator.hidden = dragging.targetIndex < 0;
     dragging.indicator.style.transform = `translate3d(${widths.offsetAt(target)}px, 0, 0)`;
   }
 

@@ -15,7 +15,6 @@ import type {
 import { showGridOverlay } from "../render/skeleton";
 import type { GridCore } from "../core/gridCore";
 import type { GridApiImpl } from "./gridApi";
-import { hasOwnOption } from "../lib/optionValues";
 
 /** Domain facades are the only public command surface. They own no duplicate state. */
 export function createGridRowsApi<TData>(api: GridApiImpl<TData>, core: GridCore<TData>): GridRowsApi<TData> {
@@ -93,7 +92,7 @@ export function createGridEditingApi<TData>(api: GridApiImpl<TData>, core: GridC
     getDirtyRowIds: () => core.changeTracker.getDirtyRowIds(),
     markSaved: (rowIds) => core.changeTracker.markSaved(rowIds),
     rollback: (rowIds) => core.changeTracker.rollback(rowIds),
-    save: (handler, rowIds) => api.saveEditingChanges(handler, rowIds),
+    save: (handler, rowIds) => core.changeTracker.save(handler, rowIds),
     undo: () => !core.isDisposed() && core.undoService.undo(),
     redo: () => !core.isDisposed() && core.undoService.redo(),
     canUndo: () => core.undoService.canUndo(),
@@ -121,9 +120,7 @@ export function createGridFilteringApi<TData>(api: GridApiImpl<TData>, core: Gri
     setAdvancedModel: (model) => api.setAdvancedFilterModel(model),
     getQuickText: () => core.rowModel.getQuickFilter(),
     setQuickText: (text) => api.setQuickFilter(text),
-    isPresent: (colId) => colId == null
-      ? core.rowModel.isFilterPresent()
-      : hasOwnOption(core.rowModel.getFilterModel(), colId),
+    isPresent: (colId) => core.rowModel.isFilterPresent(colId),
     clear: () => {
       if (core.isDisposed() || !core.rowModel.isFilterPresent()) return;
       core.rowModel.setFilterModel(null);

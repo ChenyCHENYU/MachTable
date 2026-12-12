@@ -1,6 +1,7 @@
 export { equivalentConfigValue, equivalentGridOption } from "./lib/configurationEquality";
 /** Shared cancellation boundary for official adapter workflows. */
 export { abortable } from "./lib/abortable";
+export { createRemoteSelection } from "./lib/remoteSelection";
 export { captureGridSaveTargets } from "./lib/batchSave";
 export { revealGridRow, type GridRowRevealOptions } from "./lib/gridRowReveal";
 export {

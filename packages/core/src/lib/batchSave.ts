@@ -30,24 +30,12 @@ export function captureGridSaveTargets<T>(
   };
 }
 
-function cloneSnapshotData<T>(data: T): T {
+export function cloneSnapshotData<T>(data: T): T {
   try { if (typeof structuredClone === "function") return structuredClone(data); }
   catch { /* rows with platform values use a shallow snapshot */ }
   if (Array.isArray(data)) return [...data] as T;
   if (data != null && typeof data === "object") return { ...data };
   return data;
-}
-
-export function createSaveSnapshot<TData>(
-  changes: readonly GridChange<TData>[],
-  rowIds?: readonly string[]
-): GridChange<TData>[] {
-  const ids = rowIds ? new Set(rowIds.map(String)) : null;
-  return changes.filter((change) => !ids || ids.has(change.rowId)).map((change) => ({
-    ...change,
-    data: cloneSnapshotData(change.data),
-    cells: change.cells.map((cell) => ({ ...cell }))
-  }));
 }
 
 function normalizeIssue<T extends SaveChangeIssue>(issue: T, submittedIds: ReadonlySet<string>): T | null {
@@ -93,7 +81,7 @@ export function normalizeBatchSaveResult<TData>(
   const failures = uniqueIssues(response?.failures, submittedIds, blocked);
   const explicitlySaved = response?.savedRowIds == null
     ? null
-    : new Set(response.savedRowIds.map(String).filter(id => submittedIds.has(id)));
+    : new Set(response.savedRowIds.map(String));
   const saved = submitted.filter((change) =>
     !blocked.has(change.rowId) && (explicitlySaved == null || explicitlySaved.has(change.rowId))
   );

@@ -154,6 +154,8 @@ export async function getOrderPageApi(params: MachTablePageRequest<OrderFilters>
 
 ## 查询与刷新
 
+同一个操作里修改查询源并调用 `reload({ resetPage: true })`，控制器只发一次查询。保留控制器并重新挂载表格时，Vue 和 React 会恢复排序、列筛选和可见勾选，无需页面另存一份状态。
+
 - `query` 支持普通对象、ref 或 getter，深层字段变化自动回到第一页。
 - `reload()` 刷新当前页。
 - `reload({ resetPage: true })` 从第一页刷新。
@@ -168,6 +170,8 @@ export async function getOrderPageApi(params: MachTablePageRequest<OrderFilters>
 补查失败或总数再次缩小导致补查仍越界时，沿用错误与 `retry()`，保留上一份有效结果，不无限循环。补查和原请求共用取消边界；新查询、主动取消及卸载都能让旧结果失效。这依赖接口返回当前查询的准确总数，不代替服务端事务与权限校验。
 
 ## 跨页选择
+
+切换页面时，显式勾选按行键保留。当前页刷新后变为禁选的行会从 `selectedKeys` 和 `selectedRows` 移除。使用 `allMatching` 时，临时禁选不会成为永久排除项。批量提交时，服务端仍需按最新业务状态检查可操作范围。
 
 `selectionScope: "preserve"` 按稳定 `rowKey` 保存已访问页面的选择：
 

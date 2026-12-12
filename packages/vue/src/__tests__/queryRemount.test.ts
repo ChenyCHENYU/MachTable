@@ -168,3 +168,21 @@ describe("Vue remote criteria across grid replacement", () => {
     }
   });
 });
+
+it("drops newly disabled explicit keys on the accepted page only", async () => {
+  const request = vi.fn(async () => ({ rows: [{ id: "a" }, { id: "b" }], total: 2 }));
+  const { controller } = await mount({
+    config: { rowSelection: "multiple", defaultColDef: { checkboxSelection: true, selectable: ({ data }) => !!data && !("locked" in data) } },
+    query: { query: {}, rowKey: "id", mode: "manual", request }
+  });
+  const remote = controller.query!;
+  await remote.reload();
+  remote.applySelectionState({ mode: "explicit", selectedKeys: ["off-page", "a", "b"] });
+  const locked = { id: "a", locked: true };
+  request.mockResolvedValueOnce({ rows: [locked, { id: "b" }], total: 2 });
+  await remote.reload();
+  expect(controller.table.api.value!.selection.getIds()).toEqual(["b"]);
+  expect(remote.selectedKeys.value).toEqual(["off-page", "b"]);
+  expect(remote.selectionState.value).toEqual({ mode: "explicit", selectedKeys: ["off-page", "b"] });
+  expect(remote.selectedRows.value).toEqual([{ id: "b" }]);
+});

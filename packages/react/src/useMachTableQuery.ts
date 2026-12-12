@@ -9,11 +9,10 @@ import {
   type OverlayContent,
   type OverlayTemplate,
   type PaginationChangedEvent,
-  type SelectionChangedEvent,
   type SortModel
 } from "@agile-team/mach-table";
 import {
-  fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, reconcileRemotePageSelection,
+  fetchRemotePage, finiteAtLeast, isRemoteQueryAbort, notifyRemoteQuery, createRemoteSelection,
   remotePageSizes, rowIdFromKey, snapshotQueryValue, type MachTableQueryBindings, type StagedRemotePage
 } from "@agile-team/mach-table/adapter";
 
@@ -140,13 +139,7 @@ export function useMachTableQuery<
   const generationRef = useRef(0);
   const disposed = useRef(false);
   const mounting = useRef(true);
-  const selectedIds = useRef(new Set<string>());
-  const excludedIds = useRef(new Set<string>());
-  const selectedById = useRef(new Map<string, TData>());
-  const allMatching = useRef(false);
   const suppressGrid = useRef(false);
-  const suppressSelection = useRef(false);
-
   const rowId = useCallback((row: TData): string => {
     const rowKey = optionsRef.current.rowKey;
     // Query paths may come from runtime schemas; Core additionally types static field paths.
@@ -156,15 +149,9 @@ export function useMachTableQuery<
     }
     return id;
   }, []);
-  const selected = useCallback((id: string): boolean => allMatching.current ? !excludedIds.current.has(id) : selectedIds.current.has(id), []);
-  const notifySelection = useCallback(() => refreshSelection(), []);
-  const syncVisibleSelection = useCallback((): void => {
-    const api = apiRef.current;
-    if (!api || api.isDestroyed()) return;
-    suppressSelection.current = true;
-    try { api.selection.setRows(stateRef.current.rows.filter((row) => selected(rowId(row))), true); }
-    finally { suppressSelection.current = false; }
-  }, [rowId, selected]);
+  const [selection] = useState(() => createRemoteSelection(rowId, () => stateRef.current.rows, () => apiRef.current,
+    () => optionsRef.current.selectionScope === "page", refreshSelection));
+  const { clearSelection, selectAllMatching, applySelectionState, syncVisibleSelection, onSelectionChanged } = selection;
 
   const abort = useCallback((): void => {
     const generation = ++generationRef.current;
@@ -180,13 +167,12 @@ export function useMachTableQuery<
     controller.signal.aborted || generation !== generationRef.current, []);
 
   const applyPageResult = useCallback(({ result, page, rows, pageRows, total }: StagedRemotePage<TData, TResult>): void => {
-    reconcileRemotePageSelection(pageRows, selectedIds.current, selectedById.current,
-      allMatching.current, optionsRef.current.selectionScope === "page", selected);
+    selection.acceptPage(pageRows);
     stateRef.current.page = page;
     stateRef.current.rows = rows;
     setView({ page, rows, total });
     notifyRemoteQuery(optionsRef.current, "onSuccess", result);
-  }, [selected]);
+  }, [selection]);
 
   // Child table effects commit rowData before this parent effect. A request
   // microtask can otherwise try to select rows that Core has not received yet.
@@ -241,12 +227,30 @@ export function useMachTableQuery<
       }
     }
   }, [abort, applyPageResult, isStale, rowId]);
-  const retry = useCallback(async (): Promise<void> => { await load(); }, [load]);
 
   const setPage = useCallback((page: number): void => {
     stateRef.current.page = page;
     setView((view) => view.page === page ? view : { ...view, page });
   }, []);
+
+  const queryDependency = getQueryDependency(options);
+  const previousQueryDependency = useRef(queryDependency);
+  const consumeQueryChange = useCallback(() => {
+    const dependency = getQueryDependency(optionsRef.current);
+    if (Object.is(previousQueryDependency.current, dependency)) return false;
+    previousQueryDependency.current = dependency;
+    if (submittedQuery.current && Object.is(submittedQuery.current.dependency, dependency)) return false;
+    submittedQuery.current = null;
+    if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
+    return true;
+  }, [clearSelection]);
+
+  // A layout effect can explicitly reload before the passive source effect runs.
+  const retry = useCallback(async (): Promise<void> => {
+    if (disposed.current) return;
+    if (consumeQueryChange()) setPage(1);
+    await load();
+  }, [consumeQueryChange, load, setPage]);
 
   const scheduleLoad = useCallback((): void => {
     if (disposed.current || mounting.current) return;
@@ -259,18 +263,6 @@ export function useMachTableQuery<
     // A transport may synchronously start another query while it is being canceled.
     if (automatic && generationRef.current === scheduledGeneration) timerRef.current = setTimeout(load, delay);
   }, [abort, load, setPage]);
-
-  const clearSelection = useCallback((): void => {
-    const changed = allMatching.current || selectedIds.current.size > 0 ||
-      excludedIds.current.size > 0 || selectedById.current.size > 0;
-    allMatching.current = false;
-    selectedIds.current.clear();
-    excludedIds.current.clear();
-    selectedById.current.clear();
-    if (changed) notifySelection();
-    suppressSelection.current = true;
-    try { apiRef.current?.selection.clear(); } finally { suppressSelection.current = false; }
-  }, [notifySelection]);
 
   const onPaginationChanged = useCallback((event: PaginationChangedEvent<TData>): void => {
     if (disposed.current || suppressGrid.current || event.source === "options") return;
@@ -292,7 +284,7 @@ export function useMachTableQuery<
   const onFilterChanged = useCallback((event: FilterChangedEvent<TData>): void => {
     if (suppressGrid.current) return;
     // Commands can change filters before the gridReady animation frame.
-    apiRef.current = event.api;
+    apiRef.current ??= event.api;
     const advanced = normalizeAdvancedFilterModel(event.advancedFilterModel);
     const quickText = event.api.filtering.getQuickText();
     const current = stateRef.current;
@@ -310,39 +302,6 @@ export function useMachTableQuery<
     if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
     scheduleLoad();
   }, [clearSelection, scheduleLoad]);
-  const onSelectionChanged = useCallback((event: SelectionChangedEvent<TData>): void => {
-    if (suppressSelection.current || event.source === "data") return;
-    if (allMatching.current) {
-      selectedById.current.clear();
-      const nextVisible = new Set(event.selectedRows.map(rowId));
-      for (const row of stateRef.current.rows) {
-        const id = rowId(row);
-        if (nextVisible.has(id)) {
-          excludedIds.current.delete(id);
-          selectedById.current.set(id, row);
-        } else {
-          excludedIds.current.add(id);
-        }
-      }
-      notifySelection();
-      return;
-    }
-    if ((optionsRef.current.selectionScope ?? "preserve") === "page") {
-      selectedIds.current.clear(); selectedById.current.clear();
-    } else {
-      for (const row of stateRef.current.rows) {
-        const id = rowId(row);
-        selectedIds.current.delete(id); selectedById.current.delete(id);
-      }
-    }
-    for (const row of event.selectedRows) {
-      const id = rowId(row);
-      selectedIds.current.add(id);
-      selectedById.current.set(id, row);
-    }
-    notifySelection();
-  }, [notifySelection, rowId]);
-
   const reload = useCallback((reloadOptions: { resetPage?: boolean } = {}): Promise<void> => {
     if (disposed.current) return Promise.resolve();
     if (reloadOptions.resetPage) setPage(1);
@@ -381,32 +340,9 @@ export function useMachTableQuery<
     if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
     scheduleLoad();
   }, [clearSelection, scheduleLoad]);
-  const applySelectionState = useCallback((state: MachTableRemoteSelectionState): void => {
-    selectedIds.current.clear(); excludedIds.current.clear(); selectedById.current.clear();
-    allMatching.current = state.mode === "allMatching";
-    for (const id of (state.mode === "allMatching" ? state.excludedKeys : state.selectedKeys).map(String)) {
-      if (state.mode === "allMatching") excludedIds.current.add(id); else selectedIds.current.add(id);
-    }
-    for (const row of stateRef.current.rows) if (selected(rowId(row))) selectedById.current.set(rowId(row), row);
-    notifySelection(); syncVisibleSelection();
-  }, [notifySelection, rowId, selected, syncVisibleSelection]);
-  const selectAllMatching = useCallback((): void => {
-    applySelectionState({ mode: "allMatching", excludedKeys: [] });
-  }, [applySelectionState]);
-
-  const queryDependency = getQueryDependency(options);
-  const previousQueryDependency = useRef(queryDependency);
   useEffect(() => {
-    // StrictMode replays effects without changing the query. Only a changed
-    // dependency owns an automatic reload; initial loading stays below.
-    if (Object.is(previousQueryDependency.current, queryDependency)) return;
-    previousQueryDependency.current = queryDependency;
-    // An explicit submit from this render can already own the new source.
-    if (submittedQuery.current && Object.is(submittedQuery.current.dependency, queryDependency)) return;
-    submittedQuery.current = null;
-    if (optionsRef.current.clearSelectionOnQueryChange !== false) clearSelection();
-    scheduleLoad();
-  }, [queryDependency, clearSelection, scheduleLoad]);
+    if (consumeQueryChange()) scheduleLoad();
+  }, [queryDependency, consumeQueryChange, scheduleLoad]);
   useEffect(() => {
     disposed.current = false;
     const generation = generationRef.current;
@@ -438,25 +374,38 @@ export function useMachTableQuery<
       showTotal: options.showTotal ?? true, showPageSizeSelector: options.showPageSizeSelector ?? true,
       showPageJump: options.showPageJump
     },
-    onGridReady: ({ api }) => { apiRef.current = api; queueMicrotask(syncVisibleSelection); },
+    onGridReady: ({ api }) => {
+      const replacing = apiRef.current && apiRef.current !== api;
+      apiRef.current = api;
+      // The first grid owns initial/persisted criteria. On replacement the
+      // surviving query owns them, including pending manual and cleared values.
+      if (replacing) {
+        const previous = suppressGrid.current;
+        suppressGrid.current = true;
+        try {
+          const criteria = stateRef.current;
+          api.batch(current => {
+            current.sorting.setModel(criteria.sortModel);
+            current.filtering.setModel(criteria.filterModel);
+            current.filtering.setAdvancedModel(criteria.advancedFilterModel);
+            current.filtering.setQuickText(criteria.quickFilterText);
+          });
+        } finally {
+          suppressGrid.current = previous;
+        }
+      }
+      queueMicrotask(syncVisibleSelection);
+    },
     onPaginationChanged,
     onSortChanged,
     onFilterChanged,
     onSelectionChanged
   }), [advancedFilterModel, error, loading, onFilterChanged, onPaginationChanged, onSelectionChanged, onSortChanged, options.emptyOverlay, options.showPageJump, options.showTotal, options.showPageSizeSelector, page, pageSize, pageSizes, quickFilterText, retry, rowId, rows, syncVisibleSelection, total]);
 
-  const selectedKeys = allMatching.current ? [] : [...selectedIds.current];
-  const selectedRows = [...selectedById.current.entries()]
-    .filter(([id]) => !excludedIds.current.has(id))
-    .map(([, row]) => row);
-  const selectionState: MachTableRemoteSelectionState = allMatching.current
-    ? { mode: "allMatching", excludedKeys: [...excludedIds.current] }
-    : { mode: "explicit", selectedKeys };
-
   return {
     rows, loading, error, page, pageSize, total, sortModel, filterModel, advancedFilterModel,
     quickFilterText, setQuickFilterText,
-    selectedKeys, selectedRows, selectionState, bindings,
+    ...selection.snapshot(), bindings,
     submitQuery, reload, retry, reset, abort, clearSelection, selectAllMatching, applySelectionState
   };
 }

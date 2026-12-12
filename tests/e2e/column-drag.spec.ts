@@ -42,3 +42,53 @@ test("pointer column moves resolve special IDs within all three current header p
       .map(column => column.colId)).toEqual([pair.anchor, pair.source]);
   }
 });
+
+test("grouped moves share sibling positions and preserve focus and unrelated edits", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const url = "http://127.0.0.1:4173/__grouped-header-drag";
+  await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8">
+    <link rel="stylesheet" href="/@fs${root}/dist/mach-table.css">
+    <div id="grid" style="height:320px;width:800px"></div>
+    <script type="module">
+    import {createGrid} from '/@fs${root}/dist/index.js';
+    window.headerDragApi=createGrid(document.getElementById('grid'), {
+      rowKey:'id', pagination:false, rowNumber:false, columnMenu:false,
+      rowData:[{id:'one', order:'1', date:'today', a:'A', b:'before', c:'C'}],
+      defaultColDef:{width:130, sortable:false, filter:false},
+      columnDefs:[{field:'order'}, {field:'date'}, {
+        headerName:'Details', children:[{field:'a'}, {field:'b', editable:true}, {field:'c'}]
+      }]
+    });</script>` }));
+  await page.goto(url);
+  const header = (id: string) => page.locator(`.mach-header-cell[data-col-id="${id}"]`);
+  const source = header("b");
+  const from = (await source.boundingBox())!;
+  const to = (await header("a").boundingBox())!;
+  const centerY = from.y + from.height / 2;
+  await page.mouse.move(from.x + from.width / 2, centerY);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 15, centerY, { steps: 6 });
+  await expect(page.locator(".mach-drop-indicator")).toBeVisible();
+  await page.mouse.up();
+  const order = () => page.evaluate(() => window.headerDragApi.columns.getState().map(column => column.colId));
+  expect(await order()).toEqual(["order", "date", "b", "a", "c"]);
+  await source.press("Control+ArrowRight");
+  expect(await order()).toEqual(["order", "date", "a", "b", "c"]);
+  await expect(source).toBeFocused();
+  const cell = page.locator('.mach-row[data-id="one"] .mach-cell[data-col-id="b"]');
+  await cell.dblclick();
+  const input = cell.locator("input");
+  await input.fill("after");
+  await page.evaluate(() => {
+    const { columns } = window.headerDragApi;
+    columns.setVisible("date", false);
+    columns.setPinned("order", "right");
+    columns.move("c", 0);
+  });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("after");
+  await input.press("Enter");
+  await expect(cell).toContainText("after");
+  expect(errors).toEqual([]);
+});

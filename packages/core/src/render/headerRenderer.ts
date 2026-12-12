@@ -2,7 +2,8 @@ import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "../services/column";
 import type { ColumnGroup } from "../services/columnGroup";
 import type { PaneType } from "../services/columnModel";
-import { bindListeners, clamp, COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
+import { bindListeners, clamp, el } from "../lib/dom";
+import { COLUMN_TOOLS_ICON, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/actionIcons";
 import { setRendererDestroyer, takeRendererDestroyer } from "./runtimeState";
 import { PANES } from "./skeleton";
 
@@ -302,8 +303,7 @@ export class HeaderRenderer {
     checkbox.setAttribute("aria-label", "select all rows");
     checkbox.addEventListener("click", (event) => event.stopPropagation());
     checkbox.addEventListener("change", () => {
-      if (checkbox.checked) this.core.selectionService.selectAll(true);
-      else this.core.selectionService.deselectAll();
+      this.core.selectionService.selectAll(true, checkbox.checked);
     });
     cellEl.appendChild(checkbox);
     return checkbox;
@@ -457,13 +457,11 @@ export class HeaderRenderer {
     if (!event.ctrlKey || !isHorizontalArrow(event.key)) return false;
     if (!column.movable) return true;
     event.preventDefault();
-    const pane = this.core.columnModel.paneOf(column);
-    const siblings = this.core.columnModel.getPaneColumns(pane);
-    const from = siblings.indexOf(column);
-    if (from < 0) return true;
-    const offset = event.key === "ArrowRight" ? 1 : -1;
-    const to = clamp(from + offset, 0, siblings.length - 1);
-    if (to !== from) this.core.moveColumn(column.id, to);
+    const position = this.core.columnModel.indexMoves().get(column);
+    if (position) {
+      this.core.moveColumn(column.id, position.index + (event.key === "ArrowRight" ? 1 : -1));
+      if (!this.core.isDisposed()) this.focusHeaderCell(column);
+    }
     return true;
   }
 
@@ -534,10 +532,9 @@ export class HeaderRenderer {
   }
 
   refreshFilterIcons(cells: readonly HeaderCell[] = this.leafCells): void {
-    const fm = this.core.rowModel.getFilterModel();
     for (const hc of cells) {
       if (!hc.filterBtn) continue;
-      const active = fm[hc.column.id] != null;
+      const active = this.core.rowModel.isFilterPresent(hc.column.id);
       hc.filterBtn.classList.toggle("mach-filter-btn--active", active);
       hc.filterBtn.title = this.toolLabel(hc.column, active ? "columnFilterActive" : "columnFilter");
       hc.filterBtn.setAttribute("aria-label", hc.filterBtn.title);

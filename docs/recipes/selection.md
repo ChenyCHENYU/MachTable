@@ -28,7 +28,7 @@ createGrid(host, {
 | 点击复选框 | 切换当前行勾选状态 |
 | Ctrl(Win) / Cmd(Mac) + 点击 | 加选/减选 |
 | Shift + 点击 | 从锚点行到当前行范围选 |
-| 表头复选框 | 全选当前过滤结果（半选态表示部分选中） |
+| 表头复选框 | 勾选或取消当前页筛选后可选的行，保留其他页和筛选隐藏的选择 |
 | 空格键 | 选中焦点行 |
 | Ctrl/Cmd + A | 全选 |
 
@@ -99,6 +99,8 @@ api.selection.clear();
 | 过滤隐藏选中行 | 选中保留（`api.selection.getRows()` 仍返回） |
 | 排序 | 选中跟随数据行 |
 | `rows.setData` 全量替换 | 有稳定 `rowKey` 时保留仍存在的选中 ID，并返回替换后的数据；无稳定键时清空 |
+| `rows.setData` 或 `rows.transact({ update })` 后行变为禁选 | 从选中结果移除，数据引起的变更带有 `source: "data"` |
+| `api.selection.clear()` | 清空所有页的选择和 Shift 起点 |
 | `api.rows.transact({ remove })` | 选中随行删除 |
 | 无限滚动翻块 / reload | 按 id 跨块保留 |
 

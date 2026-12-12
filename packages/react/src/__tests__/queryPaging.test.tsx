@@ -424,3 +424,22 @@ describe("React remote page recovery", () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each(["manual", "auto"] as const)("consumes same-render source changes on explicit %s reload", async (mode) => {
+  const request = vi.fn<UseMachTableQueryOptions<Row, { status: string }>["request"]>(async ({ query }) =>
+    ({ rows: [{ id: query.status }], total: 1 }));
+  let remote!: UseMachTableQueryReturn<Row>;
+  function Harness({ query }: { query: { status: string } }) {
+    remote = useMachTableQuery({ query, rowKey: "id", immediate: false, mode, request });
+    useLayoutEffect(() => {
+      if (query.status === "new") void remote.reload();
+    }, [query]);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  disposers.push(async () => { await act(async () => root.unmount()); });
+  await act(async () => root.render(createElement(Harness, { query: { status: "initial" } })));
+  await act(async () => root.render(createElement(Harness, { query: { status: "new" } })));
+  expect(remote.rows).toEqual([{ id: "new" }]);
+  expect(request).toHaveBeenCalledOnce();
+});
