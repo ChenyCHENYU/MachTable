@@ -26,8 +26,143 @@ function setup(options: Partial<UseMachTableQueryOptions<Row, { status: string }
     pageSize: 2, immediate: false, ...options
   }))!;
   disposers.push(() => scope.stop());
-  return { remote, request, onSuccess, query, quickFilterText };
+  return { remote, request, onSuccess, query, quickFilterText, dispose: () => scope.stop() };
 }
+
+describe("Vue explicit query submission", () => {
+  it("submits an isolated snapshot once and keeps it for automatic pagination and retry", async () => {
+    const { remote, request } = setup({ query: { status: "initial" } });
+    expectTypeOf(remote.submitQuery).returns.toEqualTypeOf<Promise<boolean>>();
+    expectTypeOf(remote.reload).returns.toEqualTypeOf<Promise<void>>();
+    expectTypeOf(remote.retry).returns.toEqualTypeOf<Promise<void>>();
+    expectTypeOf(remote.reset).returns.toEqualTypeOf<Promise<void>>();
+    request.mockResolvedValueOnce({ rows: [{ id: "original" }], total: 8 });
+    await remote.reload();
+    remote.applySelectionState({ mode: "explicit", selectedKeys: ["original"] });
+
+    const firstPage = deferred();
+    request.mockReturnValueOnce(firstPage.promise);
+    const criteria = { status: "submitted" };
+    const complete = vi.fn();
+    const submission = remote.submitQuery(criteria).then(complete);
+    criteria.status = "unsubmitted edit";
+    await nextTick();
+    expect(complete).not.toHaveBeenCalled();
+    expect(remote.page.value).toBe(1);
+    expect(remote.selectedKeys.value).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(2);
+    firstPage.resolve({ rows: [{ id: "first" }], total: 8 });
+    await submission;
+    expect(complete).toHaveBeenCalledExactlyOnceWith(true);
+    expect(remote.rows.value).toEqual([{ id: "first" }]);
+
+    request.mockResolvedValueOnce({ rows: [{ id: "second" }], total: 8 });
+    remote.bindings.value.onPaginationChanged?.({ page: 2, pageSize: 2 } as PaginationChangedEvent<Row>);
+    await vi.waitFor(() => expect(remote.rows.value).toEqual([{ id: "second" }]));
+    request.mockResolvedValueOnce({ rows: [{ id: "retry" }], total: 8 });
+    await remote.retry();
+    expect(remote.rows.value).toEqual([{ id: "retry" }]);
+    expect(request.mock.calls.map(([{ page, query }]) => [page, query.status])).toEqual([
+      [3, "initial"], [1, "submitted"], [2, "submitted"], [2, "submitted"]
+    ]);
+  });
+
+  it("returns false on failure, accepts an empty result, and can preserve selection", async () => {
+    const { remote, request, onSuccess } = setup({ initialPage: 1, clearSelectionOnQueryChange: false });
+    request.mockResolvedValueOnce({ rows: [{ id: "kept" }], total: 1 });
+    await remote.reload();
+    remote.applySelectionState({ mode: "explicit", selectedKeys: ["kept"] });
+
+    const criteria = { status: "submitted" };
+    request.mockRejectedValueOnce(new Error("page failed"));
+    await expect(remote.submitQuery(criteria)).resolves.toBe(false);
+    expect(remote.rows.value).toEqual([{ id: "kept" }]);
+    expect(remote.error.value).toMatchObject({ message: "page failed" });
+
+    const emptyPage = { rows: [], total: 0 };
+    request.mockResolvedValueOnce(emptyPage);
+    await expect(remote.submitQuery(criteria)).resolves.toBe(true);
+    expect(remote.rows.value).toEqual([]);
+    expect(remote.error.value).toBeNull();
+    expect(remote.selectedKeys.value).toEqual(["kept"]);
+    expect(onSuccess).toHaveBeenLastCalledWith(emptyPage);
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["old", "submitted", "submitted"]);
+  });
+
+  it("settles superseded, aborted and disposed submissions before uncancellable responses arrive", async () => {
+    const { remote, request, onSuccess, dispose } = setup();
+    const superseded = deferred();
+    const aborted = deferred();
+    const disposed = deferred();
+    const accepted = { rows: [{ id: "accepted" }], total: 1 };
+    request.mockReturnValueOnce(superseded.promise).mockResolvedValueOnce(accepted)
+      .mockReturnValueOnce(aborted.promise).mockReturnValueOnce(disposed.promise);
+
+    let cancelled: Promise<boolean> | undefined;
+    const stop = watch(remote.loading, (loading) => {
+      if (!loading && !cancelled && remote.rows.value[0]?.id === "accepted") {
+        cancelled = remote.submitQuery({ status: "cancelled" });
+      }
+    }, { flush: "sync" });
+    disposers.push(stop);
+    const previous = remote.submitQuery({ status: "superseded" });
+    await expect(remote.submitQuery({ status: "accepted" })).resolves.toBe(true);
+    await expect(previous).resolves.toBe(false);
+    expect(cancelled).toBeDefined();
+    remote.abort();
+    expect(request.mock.calls[2][0].signal.aborted).toBe(true);
+    await expect(cancelled).resolves.toBe(false);
+    const unmounted = remote.submitQuery({ status: "unmounted" });
+    dispose();
+    await expect(unmounted).resolves.toBe(false);
+    await expect(remote.submitQuery({ status: "after disposal" })).resolves.toBe(false);
+
+    for (const response of [superseded, aborted, disposed]) response.resolve({ rows: [{ id: "late" }], total: 1 });
+    await nextTick();
+    expect(request.mock.calls.map(([{ signal }]) => signal.aborted)).toEqual([true, false, true, true]);
+    expect(remote.rows.value).toEqual(accepted.rows);
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith(accepted);
+  });
+
+  it.each(["auto", "manual"] as const)("orders deep source changes and explicit submissions within a tick in %s mode", async (mode) => {
+    const { remote, request, query, dispose } = setup({ mode });
+    request.mockImplementation(async ({ query }) => ({ rows: [{ id: query.status }], total: 1 }));
+
+    query.value.status = "earlier";
+    const submitter = effectScope();
+    const submitted = submitter.run(() => remote.submitQuery({ status: "submitted" }));
+    submitter.stop();
+    await expect(submitted).resolves.toBe(true);
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["submitted"]);
+
+    const pending = deferred();
+    request.mockReturnValueOnce(pending.promise);
+    const superseded = remote.submitQuery({ status: "pending" });
+    query.value.status = "later";
+    await nextTick();
+    await expect(superseded).resolves.toBe(false);
+    pending.resolve({ rows: [{ id: "stale" }], total: 1 });
+    if (mode === "manual") await remote.retry();
+    await vi.waitFor(() => expect(remote.rows.value).toEqual([{ id: "later" }]));
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["submitted", "pending", "later"]);
+
+    dispose();
+    query.value.status = "after disposal";
+    await nextTick();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns to the reactive source after that source changes", async () => {
+    const { remote, request, query } = setup();
+    request.mockImplementation(async ({ query }) => ({ rows: [{ id: query.status }], total: 1 }));
+    await expect(remote.submitQuery({ status: "submitted" })).resolves.toBe(true);
+    expect(query.value).toEqual({ status: "old" });
+    query.value = { status: "external" };
+    await vi.waitFor(() => expect(remote.rows.value).toEqual([{ id: "external" }]));
+    await remote.reload();
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["submitted", "external", "external"]);
+  });
+});
 
 describe("Vue remote page recovery", () => {
   it("inherits the pager style, requests each user change once and restores classic without fetching", async () => {
@@ -88,7 +223,7 @@ describe("Vue remote page recovery", () => {
     expect(controller.query?.page.value).toBe(3);
     expect(request).toHaveBeenCalledOnce();
     const setRows = vi.fn();
-    const api = { isDestroyed: () => false, selection: { setRows } } as unknown as GridApi<Row>;
+    const api = { isDestroyed: () => false, selection: { setRows, getMode: () => "none" } } as unknown as GridApi<Row>;
     controller.bindings.value.onGridReady?.({ api } as Parameters<NonNullable<typeof controller.bindings.value.onGridReady>>[0]);
     controller.bindings.value.onSelectionChanged?.({ api, selectedRows: response.rows } as Parameters<NonNullable<typeof controller.bindings.value.onSelectionChanged>>[0]);
     await nextTick();
@@ -106,6 +241,27 @@ describe("Vue remote page recovery", () => {
       query: { query: {}, rowKey: "id", request }
     }));
     expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pageSize: 15 }));
+  });
+
+  it.each([0, 25])("keeps a newer request started during sort cancellation with debounce %i", async (debounceMs) => {
+    const { remote, request } = setup({ debounceMs });
+    let newest!: Promise<boolean>;
+    request.mockImplementationOnce(({ signal }) => {
+      signal.addEventListener("abort", () => { newest = remote.submitQuery({ status: "newest" }); }, { once: true });
+      return deferred().promise;
+    }).mockResolvedValue({ rows: [{ id: "newest" }], total: 1 });
+
+    vi.useFakeTimers();
+    try {
+      const first = remote.submitQuery({ status: "first" });
+      remote.bindings.value.onSortChanged?.({ sortModel: [{ colId: "id", direction: "asc" }] } as SortChangedEvent<Row>);
+      await vi.advanceTimersByTimeAsync(debounceMs);
+      expect(await first).toBe(false);
+      expect(await newest).toBe(true);
+      expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["first", "newest"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps accepted state when the observer fails and detaches request input", async () => {
@@ -374,4 +530,50 @@ describe("Vue remote page recovery", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("Vue immediate reload after a source change", () => {
+  it.each(["manual", "auto"] as const)("consumes pending criteria once in %s mode", async (mode) => {
+    const { remote, request, query } = setup({ mode });
+    request.mockImplementation(async ({ query }) => ({ rows: [{ id: query.status }], total: 1 }));
+    query.value.status = "new";
+    await remote.reload({ resetPage: true });
+    expect(remote.rows.value).toEqual([{ id: "new" }]);
+    expect(request).toHaveBeenCalledOnce();
+
+    await remote.submitQuery({ status: "submitted" });
+    remote.applySelectionState({ mode: "explicit", selectedKeys: ["submitted"] });
+    query.value.status = "changed";
+    query.value.status = "external";
+    await remote.retry();
+    expect(remote.rows.value).toEqual([{ id: "external" }]);
+    expect(remote.selectedKeys.value).toEqual([]);
+    expect(request.mock.calls.map(([{ query }]) => query.status)).toEqual(["new", "submitted", "external"]);
+  });
+
+  it("keeps cancellation for a later change in the same tick", async () => {
+    const { remote, request, query } = setup({ mode: "manual" });
+    request.mockReturnValueOnce(deferred().promise);
+    query.value.status = "new";
+    const pending = remote.reload();
+    query.value.status = "later";
+    await nextTick();
+    await pending;
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(remote.loading.value).toBe(false);
+  });
+});
+
+it("batches a burst of deep form mutations before an immediate reload", async () => {
+  const form = ref({ status: "old" });
+  const source = vi.fn(() => form.value);
+  const { request, remote } = setup({ query: source });
+  request.mockImplementation(async ({ query }) => ({ rows: [{ id: query.status }], total: 1 }));
+  source.mockClear();
+  for (let i = 0; i < 100; i++) form.value.status = String(i);
+  await remote.reload();
+  expect(request).toHaveBeenCalledOnce();
+  expect(remote.rows.value).toEqual([{ id: "99" }]);
+  expect(source.mock.calls.length).toBeLessThan(5);
 });

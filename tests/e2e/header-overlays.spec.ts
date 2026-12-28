@@ -161,6 +161,28 @@ test("header descriptions use one modal tooltip and leave column tools in contro
   await expect(tooltip).toHaveCount(0);
 });
 
+test("keyboard reveal preserves the new header tooltip until a subsequent scroll", async ({ page }) => {
+  const dialog = await openGridDialog(page, true, false, true);
+  const body = dialog.locator(".mach-body-viewport--scroll");
+  const header = dialog.locator('.mach-header-cell[data-col-id="id"]');
+  await body.evaluate(node => { node.scrollLeft = 55; });
+  await dialog.locator('.mach-header-cell[data-col-id="extra-0"]').evaluate(node => {
+    (node as HTMLElement).focus({ preventScroll: true });
+  });
+  await expect.poll(() => body.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press("ArrowLeft");
+  await expect(header).toBeFocused();
+  await expect.poll(() => body.evaluate(node => node.scrollLeft)).toBe(0);
+  // Wait for the native scroll event and the grid's next rendering frame.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const tooltip = dialog.getByRole("tooltip");
+  await expect(tooltip).toHaveText("炉号用于关联炉次和检测记录");
+  await expectAnchored(tooltip, header, -1);
+  await body.evaluate(node => { node.scrollLeft = 20; });
+  await expect(tooltip).toHaveCount(0);
+  await expect(header).not.toHaveAttribute("aria-describedby");
+});
+
 test("column drag preview stays with the pointer inside a scaled native modal", async ({ page }) => {
   const dialog = await openGridDialog(page, true);
   const source = dialog.locator('.mach-header-cell[data-col-id="id"] .mach-header-label');

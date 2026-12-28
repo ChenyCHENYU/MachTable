@@ -79,23 +79,18 @@ export class UndoRedoService {
     return this.pointer < this.undoStackEntries.length - 1;
   }
 
-  undo(): boolean {
-    this.core.cancelPendingInput();
-    if (!this.canUndo()) return false;
-    const batch = this.undoStackEntries[this.pointer--];
-    this.apply(batch, false);
-    return true;
-  }
+  undo(): boolean { return this.apply(false); }
 
-  redo(): boolean {
-    this.core.cancelPendingInput();
-    if (!this.canRedo()) return false;
-    this.apply(this.undoStackEntries[++this.pointer], true);
-    return true;
-  }
+  redo(): boolean { return this.apply(true); }
 
-  private apply(batch: UndoEntry[], redo: boolean): void {
+  private apply(redo: boolean): boolean {
     const core = this.core;
+    core.cancelPendingInput();
+    const batch = this.undoStackEntries[this.pointer + (redo ? 1 : 0)];
+    if (!batch) return false;
+    const step = redo ? 1 : -1;
+    this.pointer += step;
+    let written = false;
     const refreshIndexes: number[] = [];
     let stack = this.undoStackEntries;
     core.changeTracker.beginBatch();
@@ -105,21 +100,29 @@ export class UndoRedoService {
           stack = this.undoStackEntries;
           if (!stack.includes(batch)) break;
         }
-        const node = core.rowModel.getNodeById(entry.rowId);
-        const column = core.columnModel.getColumn(entry.colId);
-        if (!node || !column || node.data == null) continue;
-        const value = redo ? entry.newValue : entry.oldValue;
-        const replaced = redo ? entry.oldValue : entry.newValue;
-        // Custom accessors can normalize values. Their external replacements invalidate the batch by row ID.
-        if (!column.colDef.valueGetter && !column.colDef.valueSetter &&
-            !Object.is(core.readCellValue(node, column), replaced)) continue;
-        if (core.writeValue(node, column, value, replaced)) {
-          if (node.rowIndex >= 0) refreshIndexes.push(node.rowIndex);
-          core.notifyCellValueChanged(node, column, replaced, value, "undo");
-        }
+        if (this.write(entry, redo, refreshIndexes)) written = true;
       }
-      refreshEditedRows(core, refreshIndexes);
+      if (written) refreshEditedRows(core, refreshIndexes);
+      // Reentrant setters may have replaced the targets and invalidated this batch.
+      else if (this.undoStackEntries[this.pointer + (redo ? 0 : 1)] === batch) this.pointer -= step;
+      return written;
     } finally { core.changeTracker.endBatch(); }
+  }
+
+  private write(entry: UndoEntry, redo: boolean, refresh: number[]): boolean {
+    const core = this.core;
+    const node = core.rowModel.getNodeById(entry.rowId);
+    const column = core.columnModel.getColumn(entry.colId);
+    if (!node || !column || node.data == null) return false;
+    const value = redo ? entry.newValue : entry.oldValue;
+    const replaced = redo ? entry.oldValue : entry.newValue;
+    // Custom accessors can normalize values. Their external replacements invalidate the batch by row ID.
+    if (!column.colDef.valueGetter && !column.colDef.valueSetter &&
+        !Object.is(core.readCellValue(node, column), replaced)) return false;
+    if (!core.writeValue(node, column, value, replaced)) return false;
+    if (node.rowIndex >= 0) refresh.push(node.rowIndex);
+    core.notifyCellValueChanged(node, column, replaced, value, "undo");
+    return true;
   }
 
   invalidateRows(rowIds: readonly string[]): void {

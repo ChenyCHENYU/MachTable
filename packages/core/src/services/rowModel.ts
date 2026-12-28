@@ -19,7 +19,7 @@ import {
 } from "./remoteBlockCache";
 import type { RemoteBlockCacheSnapshot } from "../types/api";
 import { pageAtSize } from "../core/resolveOptions";
-import { normalizeFinite } from "../lib/optionValues";
+import { hasOwnOption, normalizeFinite } from "../lib/optionValues";
 
 type ColumnLike = import("./column").Column;
 type RowModelContext = Pick<
@@ -692,8 +692,7 @@ export class RowModel<TData = any> {
       }
     }
 
-    this.core.selectionService.onRowsRebuilt(resolveRowId != null);
-    this.refreshPipeline();
+    this.refreshPipeline(() => this.core.selectionService.onRowsRebuilt(resolveRowId != null));
     this.core.selectionService.publishDataSelection();
   }
 
@@ -895,7 +894,6 @@ export class RowModel<TData = any> {
         }
         if (node) {
           replacements.push({ node, before: node.data, after: data });
-          this.core.selectionService.onRowDataChanged(node.id, node.data, data);
           node.data = data;
           externallyReplacedIds.push(node.id);
           this.core.bodyRenderer.invalidateRowHeight(node);
@@ -928,7 +926,6 @@ export class RowModel<TData = any> {
     }
 
     const impact = { pipelineChanged: this.transactionNeedsPipeline(transaction, replacements), updatedRowIds: replacements.map(({ node }) => node.id) };
-    this.reconcileTransactionSelection(transaction);
     this.core.undoService.invalidateRows(externallyReplacedIds);
     this.refreshTransaction(impact, refresh);
     this.core.changeTracker.clearRows(externallyReplacedIds);
@@ -939,13 +936,16 @@ export class RowModel<TData = any> {
   private refreshTransaction(impact: RowTransactionImpact, refresh: boolean): void {
     if (impact.pipelineChanged) this.projectionBaseline = null;
     if (!refresh) return;
-    if (impact.pipelineChanged) this.refreshPipeline();
-    else if (impact.updatedRowIds.length) this.emitIncrementalModelUpdate();
-  }
-
-  private reconcileTransactionSelection(transaction: RowTransaction<TData>): void {
-    if (!this.isTree || (!transaction.remove?.length && !transaction.add?.length)) return;
-    this.core.selectionService.onRowsRebuilt(true);
+    const selection = this.core.selectionService;
+    if (impact.pipelineChanged) {
+      this.refreshPipeline(() => {
+        if (this.isTree) selection.onRowsRebuilt(true);
+        else selection.reconcileRows(impact.updatedRowIds);
+      });
+    } else if (impact.updatedRowIds.length) {
+      selection.reconcileRows(impact.updatedRowIds);
+      this.emitIncrementalModelUpdate();
+    }
   }
 
   private pruneRemovedTreeChildren(): void {
@@ -970,10 +970,10 @@ export class RowModel<TData = any> {
       pipelineChanged ||= impact.pipelineChanged;
       for (const id of impact.updatedRowIds) updatedRowIds.add(id);
     }
-    if (pipelineChanged) this.refreshPipeline();
-    else if (updatedRowIds.size > 0) this.emitIncrementalModelUpdate();
+    const impact = { pipelineChanged, updatedRowIds: [...updatedRowIds] };
+    this.refreshTransaction(impact, true);
     this.core.selectionService.publishDataSelection();
-    return { pipelineChanged, updatedRowIds: [...updatedRowIds] };
+    return impact;
   }
 
   private transactionNeedsPipeline(transaction: RowTransaction<TData>, replacements: readonly RowReplacement<TData>[]): boolean {
@@ -1051,7 +1051,7 @@ export class RowModel<TData = any> {
   }
 
   getFilterModel(): FilterModel {
-    return { ...this.activeColumnFilters };
+    return normalizeFilterModel(this.activeColumnFilters);
   }
 
   reconcileColumnFilters(advanced = this.activeAdvancedFilters): boolean {
@@ -1087,7 +1087,8 @@ export class RowModel<TData = any> {
     return this.activeQuickFilterText;
   }
 
-  isFilterPresent(): boolean {
+  isFilterPresent(colId?: string): boolean {
+    if (colId != null) return hasOwnOption(this.activeColumnFilters, colId);
     return Object.keys(this.activeColumnFilters).length > 0 || this.activeAdvancedFilters != null || this.activeQuickFilterText != null;
   }
 
@@ -1108,11 +1109,12 @@ export class RowModel<TData = any> {
     const getCellValue = (node: RowNode<any>, column: ColumnLike) => this.core.readCellValue(node, column);
 
     if (this.isInfinite) {
+      beforePublish?.();
       this.refreshInfinitePipeline(startedAt);
       return;
     }
 
-    if (this.startDataProcessorIfNeeded(startedAt)) return;
+    if (this.startDataProcessorIfNeeded(startedAt)) { beforePublish?.(); return; }
 
     let rows: RowNode<TData>[];
     let ambiguousExpansions: string[] = [];
@@ -1142,26 +1144,30 @@ export class RowModel<TData = any> {
         rows = grouped.rows;
         ambiguousExpansions = grouped.ambiguousExpansions;
       } else if (this.core.gridOptions.masterDetail) {
-        const withDetails: RowNode<TData>[] = [];
-        for (const node of rows) {
-          withDetails.push(node);
-          if (this.expandedIds.has(node.id) && this.isRowExpandable(node)) {
-            withDetails.push({
-              id: `__detail__${node.id}`,
-              data: node.data,
-              rowIndex: -1,
-              selected: false,
-              isDetail: true,
-              masterId: node.id
-            });
-          }
-        }
-        rows = withDetails;
+        rows = this.withDetailRows(rows);
       }
     }
 
     this.installProjection(rows, startedAt, true, beforePublish);
     this.reportAmbiguousExpansions(ambiguousExpansions);
+  }
+
+  private withDetailRows(rows: RowNode<TData>[]): RowNode<TData>[] {
+    const withDetails: RowNode<TData>[] = [];
+    for (const node of rows) {
+      withDetails.push(node);
+      if (this.expandedIds.has(node.id) && this.isRowExpandable(node)) {
+        withDetails.push({
+          id: `__detail__${node.id}`,
+          data: node.data,
+          rowIndex: -1,
+          selected: false,
+          isDetail: true,
+          masterId: node.id
+        });
+      }
+    }
+    return withDetails;
   }
 
   private installProjection(rows: RowNode<TData>[], startedAt: number, captureDependencies = false, beforePublish?: () => void): void {

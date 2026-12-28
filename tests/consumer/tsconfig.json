@@ -3,6 +3,9 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
+      "vue": [
+        "../../packages/vue/node_modules/vue"
+      ],
       "@agile-team/mach-table": [
         "../../packages/core/dist/index.d.ts"
       ],

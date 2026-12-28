@@ -28,9 +28,11 @@ createGrid(host, {
 | 点击复选框 | 切换当前行勾选状态 |
 | Ctrl(Win) / Cmd(Mac) + 点击 | 加选/减选 |
 | Shift + 点击 | 从锚点行到当前行范围选 |
-| 表头复选框 | 全选当前过滤结果（半选态表示部分选中） |
+| 表头复选框 | 勾选或取消当前页筛选后可选的行，保留其他页和筛选隐藏的选择 |
 | 空格键 | 选中焦点行 |
 | Ctrl/Cmd + A | 全选 |
+
+在随机分块数据源中，Shift 范围选择只勾选区间内已加载且允许选择的行。跨过未加载的分块不会额外请求数据。
 
 ## 点行联动详情，勾选批量操作
 
@@ -68,7 +70,7 @@ rowSelection: "single"
 }
 ```
 
-禁选行：复选框 disabled、点击行不选中、`selectAll` / 分组级联 / 树形级联自动跳过。
+禁选行：复选框 disabled、点击行不选中、`selectAll` / 分组级联 / 树形级联自动跳过。树表刷新或提交行事务后，组件按最新数据重新计算级联勾选，禁选父行也不会进入批量操作。
 
 ## 编程式 API
 
@@ -80,11 +82,13 @@ api.selection.getVisibleRows();              // 当前展示页内的选中行
 
 api.selection.setById("r5");                    // 选中（默认清除其他）
 api.selection.setById("r6", true, false);       // 选中且不清除其他
-api.selection.setRows([rowA, rowB]);              // 按数据引用批量选中
+api.selection.setRows([rowA, rowB]);          // 批量选中，替换原选择
 api.selection.selectAll(true);               // 选中当前展示页的行
 api.selection.selectAll(false);              // 选中已加载的行，包括筛选隐藏的行
 api.selection.clear();
 ```
+
+`setRows(rows)` 使用配置的 `rowKey` 匹配已加载行，因此接口重新返回的对象也可以按键回选。省略 `rowKey` 时，传入原始行对象即可。多个目标只遍历一次已加载数据；同一对象出现在多行时，匹配首次出现的行。要追加到已有选择，使用 `setRows(rows, false)`。
 
 编程式选择遵循 `rowSelection`。`none` 禁止选中，`single` 始终只保留一行，批量传入时取第一个有资格的行。通过 `setMode("single")` 或动态配置切换为单选时，已有多选也会收敛；树级联仅在多选模式生效。
 
@@ -95,6 +99,8 @@ api.selection.clear();
 | 过滤隐藏选中行 | 选中保留（`api.selection.getRows()` 仍返回） |
 | 排序 | 选中跟随数据行 |
 | `rows.setData` 全量替换 | 有稳定 `rowKey` 时保留仍存在的选中 ID，并返回替换后的数据；无稳定键时清空 |
+| `rows.setData` 或 `rows.transact({ update })` 后行变为禁选 | 从选中结果移除，数据引起的变更带有 `source: "data"` |
+| `api.selection.clear()` | 清空所有页的选择和 Shift 起点 |
 | `api.rows.transact({ remove })` | 选中随行删除 |
 | 无限滚动翻块 / reload | 按 id 跨块保留 |
 

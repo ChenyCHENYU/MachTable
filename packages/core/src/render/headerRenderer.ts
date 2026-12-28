@@ -2,12 +2,14 @@ import type { GridCore } from "../core/gridCore";
 import { columnLabel, type Column } from "../services/column";
 import type { ColumnGroup } from "../services/columnGroup";
 import type { PaneType } from "../services/columnModel";
-import { bindListeners, clamp, COLUMN_TOOLS_ICON, el, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/dom";
+import { bindListeners, clamp, el } from "../lib/dom";
+import { COLUMN_TOOLS_ICON, FILTER_ICON, SORT_ASC_ICON, SORT_DESC_ICON } from "../lib/actionIcons";
 import { setRendererDestroyer, takeRendererDestroyer } from "./runtimeState";
 import { PANES } from "./skeleton";
 
 type HeaderContext = Pick<
   GridCore<any>,
+  | "bodyRenderer"
   | "columnDragService"
   | "columnMenu"
   | "columnModel"
@@ -148,7 +150,7 @@ export class HeaderRenderer {
     this.windowOwners = owners;
     const active = owners.length > 0;
     if (active === wasActive) return;
-    bindListeners(window, active, { pointerup: this.onWindowOwnerEnd, pointercancel: this.onWindowOwnerEnd });
+    bindListeners(window, active, { pointerup: this.onWindowOwnerEnd, pointercancel: this.onWindowOwnerEnd, blur: this.onWindowOwnerEnd });
     bindListeners(this.core.skeleton.root, active, { focusout: this.onWindowOwnerEnd });
   }
 
@@ -302,8 +304,7 @@ export class HeaderRenderer {
     checkbox.setAttribute("aria-label", "select all rows");
     checkbox.addEventListener("click", (event) => event.stopPropagation());
     checkbox.addEventListener("change", () => {
-      if (checkbox.checked) this.core.selectionService.selectAll(true);
-      else this.core.selectionService.deselectAll();
+      this.core.selectionService.selectAll(true, checkbox.checked);
     });
     cellEl.appendChild(checkbox);
     return checkbox;
@@ -410,17 +411,12 @@ export class HeaderRenderer {
 
   private layoutCells(leaves: readonly HeaderCell[], groups: readonly GroupCell[]): void {
     const model = this.core.columnModel;
-    for (const pane of PANES) {
-      const offsets = model.paneWidths[pane];
-      const paneStart = model.getPaneOffset(pane);
-      for (const cell of leaves) {
-        if (model.paneOf(cell.column) !== pane) continue;
-        const index = model.getFlatIndex(cell.column.id);
-        cell.el.style.width = `${cell.column.currentWidth}px`;
-        cell.el.style.left = `${offsets.offsetAt(index - paneStart)}px`;
-        cell.el.setAttribute("aria-colindex", String(index + 1));
-      }
-
+    for (const { column, el } of leaves) {
+      const pane = model.paneOf(column);
+      const index = model.getFlatIndex(column.id);
+      el.style.width = `${column.currentWidth}px`;
+      el.style.left = `${model.paneWidths[pane].offsetAt(index - model.getPaneOffset(pane))}px`;
+      el.setAttribute("aria-colindex", String(index + 1));
     }
     for (const { el, pane, first, lastExcl } of groups) {
       const offsets = model.paneWidths[pane];
@@ -462,13 +458,11 @@ export class HeaderRenderer {
     if (!event.ctrlKey || !isHorizontalArrow(event.key)) return false;
     if (!column.movable) return true;
     event.preventDefault();
-    const pane = this.core.columnModel.paneOf(column);
-    const siblings = this.core.columnModel.getPaneColumns(pane);
-    const from = siblings.indexOf(column);
-    if (from < 0) return true;
-    const offset = event.key === "ArrowRight" ? 1 : -1;
-    const to = clamp(from + offset, 0, siblings.length - 1);
-    if (to !== from) this.core.moveColumn(column.id, to);
+    const position = this.core.columnModel.indexMoves().get(column);
+    if (position) {
+      this.core.moveColumn(column.id, position.index + (event.key === "ArrowRight" ? 1 : -1));
+      if (!this.core.isDisposed()) this.focusHeaderCell(column);
+    }
     return true;
   }
 
@@ -497,9 +491,11 @@ export class HeaderRenderer {
   }
 
   private focusHeaderCell(column: Column): void {
+    this.core.columnModel.scrollColumnIntoView(column);
+    // Align the header before focus opens a tooltip at the new column position.
+    this.core.bodyRenderer.syncScroll();
     let target = this.leafCells.find((cell) => cell.column.id === column.id);
     if (!target && !column.pinned) {
-      this.core.columnModel.scrollColumnIntoView(column);
       this.updateColumnWindow();
       target = this.leafCells.find((cell) => cell.column.id === column.id);
     }
@@ -539,10 +535,9 @@ export class HeaderRenderer {
   }
 
   refreshFilterIcons(cells: readonly HeaderCell[] = this.leafCells): void {
-    const fm = this.core.rowModel.getFilterModel();
     for (const hc of cells) {
       if (!hc.filterBtn) continue;
-      const active = fm[hc.column.id] != null;
+      const active = this.core.rowModel.isFilterPresent(hc.column.id);
       hc.filterBtn.classList.toggle("mach-filter-btn--active", active);
       hc.filterBtn.title = this.toolLabel(hc.column, active ? "columnFilterActive" : "columnFilter");
       hc.filterBtn.setAttribute("aria-label", hc.filterBtn.title);

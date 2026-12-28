@@ -1,7 +1,7 @@
-import { GRID_OPTION_KEYS, GRID_OPTION_KINDS } from "../core/gridOptionMetadata";
+import { GRID_OPTION_KEYS, GRID_OPTION_KINDS, type GridOptionKey } from "../core/gridOptionMetadata";
 import { EVENT_OPTION_KEYS, matchesGridOptionValue } from "../core/gridOptionRuntime";
 import type { GridOptions } from "../types/options";
-import { hasOwnOption } from "./optionValues";
+import { normalizeFinite } from "./optionValues";
 
 export type GridValidationCode =
   | "UNKNOWN_OPTION"
@@ -17,7 +17,6 @@ export interface GridValidationIssue {
 }
 
 const KNOWN_OPTIONS = new Set<string>([...GRID_OPTION_KEYS, ...EVENT_OPTION_KEYS]);
-const SPECIALISED_OPTIONS = new Set(["enableColumnResize", "pagination", "rowKey"]);
 type ReportIssue = (code: GridValidationCode, option: string, message: string) => void;
 
 function editDistance(a: string, b: string): number {
@@ -55,15 +54,12 @@ function closestOption(input: string): string | undefined {
 
 function validateIdentityAndLayout(source: Record<string, unknown>, report: ReportIssue): void {
   if (source.rowKey != null && typeof source.rowKey !== "string" && typeof source.rowKey !== "function") {
-    report("INVALID_OPTION_VALUE", "rowKey", "rowKey 必须是字段路径或返回稳定主键的函数");
+    report("INVALID_OPTION_VALUE", "rowKey", "rowKey 需要字段路径或主键函数");
   }
   if (source.domLayout === "autoHeight" && source.datasource != null) {
     report("OPTION_CONFLICT", "domLayout", "autoHeight 不支持 datasource");
   }
   validateBlockDatasource(source, report);
-  if (source.enableColumnResize != null && typeof source.enableColumnResize !== "boolean") {
-    report("INVALID_OPTION_VALUE", "enableColumnResize", "enableColumnResize 必须是 boolean");
-  }
 }
 
 function validateBlockDatasource(source: Record<string, unknown>, report: ReportIssue): void {
@@ -82,58 +78,38 @@ function validateBlockDatasource(source: Record<string, unknown>, report: Report
   }
 }
 
-function validateMetadataValues(source: Record<string, unknown>, report: ReportIssue): void {
-  for (const key of GRID_OPTION_KEYS) {
-    if (SPECIALISED_OPTIONS.has(key) || !hasOwnOption(source, key)) continue;
-    if (!matchesGridOptionValue(key, source[key])) {
-      const message = key === "maxBodyHeight" ? "maxBodyHeight 必须是至少 1px 的有限数" : `${key} 值类型无效，期望 ${GRID_OPTION_KINDS[key]}`;
-      report("INVALID_OPTION_VALUE", key, message);
-    }
-  }
-}
-
+/** Validate only supplied keys, using the same value rules as runtime patches. */
 function validateKnownOptions(source: Record<string, unknown>): GridValidationIssue[] {
   const issues: GridValidationIssue[] = [];
   for (const option of Object.keys(source)) {
-    if (KNOWN_OPTIONS.has(option)) continue;
-    const suggestion = closestOption(option);
-    issues.push({
-      code: "UNKNOWN_OPTION",
-      option,
-      ...(suggestion ? { suggestion } : {}),
-      message: suggestion
-        ? `未知 GridOption "${option}"，是否想使用 "${suggestion}"？`
-        : `未知 GridOption "${option}"，该值不会生效`
-    });
+    if (!KNOWN_OPTIONS.has(option)) {
+      const suggestion = closestOption(option);
+      issues.push({
+        code: "UNKNOWN_OPTION", option, ...(suggestion ? { suggestion } : {}),
+        message: `未知 GridOption "${option}"` + (suggestion ? `，是否指 "${suggestion}"？` : "")
+      });
+      continue;
+    }
+    const key = option as GridOptionKey;
+    if (!EVENT_OPTION_KEYS.has(key) && !matchesGridOptionValue(key, source[key])) {
+      const expected = key === "maxBodyHeight" ? "≥ 1px" : GRID_OPTION_KINDS[key];
+      issues.push({ code: "INVALID_OPTION_VALUE", option, message: `${key} 应为 ${expected}` });
+    }
   }
   return issues;
 }
 
-function validateServerPagination(
-  source: Record<string, unknown>,
-  config: Record<string, unknown>,
-  report: ReportIssue
-): void {
-  if (config.mode !== "server") return;
-  if (source.rowKey == null) {
-    report("MISSING_STABLE_ROW_ID", "rowKey", "服务端分页建议配置稳定 rowKey");
-  }
-  const total = config.total;
-  if (total !== undefined && (typeof total !== "number" || !Number.isFinite(total) || total < 0)) {
-    report("INVALID_OPTION_VALUE", "pagination.total", "服务端分页 total 必须是非负有限数");
-  }
-}
-
 function validatePagination(source: Record<string, unknown>, report: ReportIssue): void {
-  const pagination = source.pagination;
-  if (pagination != null && typeof pagination !== "boolean" && typeof pagination !== "object") {
-    report("INVALID_OPTION_VALUE", "pagination", "pagination 必须是 boolean 或配置对象");
+  const config = source.pagination;
+  if (source.datasource != null && config !== undefined && config !== false) {
+    report("OPTION_CONFLICT", "pagination", "datasource 与 pagination 互斥");
   }
-  if (source.datasource != null && pagination !== undefined && pagination !== false) {
-    report("OPTION_CONFLICT", "pagination", "datasource 和 pagination 互斥，服务端分页请用 pagination.mode='server'");
+  if (!config || typeof config !== "object" || !("mode" in config) || config.mode !== "server") return;
+  if (source.rowKey == null) {
+    report("MISSING_STABLE_ROW_ID", "rowKey", "服务端分页建议提供 rowKey");
   }
-  if (pagination && typeof pagination === "object") {
-    validateServerPagination(source, pagination as Record<string, unknown>, report);
+  if ("total" in config && config.total !== undefined && normalizeFinite(config.total, 0) === undefined) {
+    report("INVALID_OPTION_VALUE", "pagination.total", "pagination.total 应为非负有限数");
   }
 }
 
@@ -146,7 +122,6 @@ export function validateGridOptions(options: Partial<GridOptions<any>> | Record<
   if (source.treeData === true && source.masterDetail === true) {
     report("OPTION_CONFLICT", "masterDetail", "treeData 已启用，忽略 masterDetail");
   }
-  validateMetadataValues(source, report);
   validateIdentityAndLayout(source, report);
   return issues;
 }

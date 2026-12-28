@@ -1,11 +1,13 @@
 export { equivalentConfigValue, equivalentGridOption } from "./lib/configurationEquality";
 /** Shared cancellation boundary for official adapter workflows. */
 export { abortable } from "./lib/abortable";
+export { createRemoteSelection } from "./lib/remoteSelection";
+export { captureGridSaveTargets } from "./lib/batchSave";
 export { revealGridRow, type GridRowRevealOptions } from "./lib/gridRowReveal";
 export {
   fetchRemotePage, isRemoteQueryAbort, notifyRemoteQuery, reconcileRemotePageSelection, remotePageSizes, snapshotQueryValue
 } from "./lib/remoteQuery";
-export type { StagedRemotePage } from "./lib/remoteQuery";
+export type { MachTableQueryBindings, StagedRemotePage } from "./lib/remoteQuery";
 export { rowIdFromKey } from "./core/resolveOptions";
 export { finiteAtLeast } from "./lib/optionValues";
 /** Internal contract consumed by the official Vue and React adapters. */

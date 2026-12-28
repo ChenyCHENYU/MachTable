@@ -39,5 +39,5 @@ export function provideMachTableConfig(source: MachTableConfigSource): Readonly<
 }
 
 export function useMachTableConfig(): Readonly<Ref<ResolvedMachTableConfig>> {
-  return inject(MACH_TABLE_CONFIG_KEY, shallowRef(EMPTY_CONFIG));
+  return inject(MACH_TABLE_CONFIG_KEY, undefined) ?? shallowRef(EMPTY_CONFIG);
 }

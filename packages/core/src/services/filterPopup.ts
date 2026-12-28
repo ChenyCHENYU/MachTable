@@ -8,9 +8,8 @@ import type {
   TextFilterMatch
 } from "../types/colDef";
 import { el, textButton } from "../lib/dom";
-import { openAnchoredDialog } from "../lib/anchoredDialog";
+import { HeaderPopup } from "./headerPopup";
 import { matchLocaleKey } from "../lib/locale";
-import { createSelectControl, type SelectControl } from "../lib/selectControl";
 
 type FilterPopupContext = Pick<
   GridCore<any>,
@@ -20,35 +19,20 @@ type FilterPopupContext = Pick<
 type ConditionFilterType = "text" | "number" | "date";
 type ConditionMatch = TextFilterMatch | NumberFilterMatch | DateFilterMatch;
 type ReadFilter = () => ColumnFilter | null;
+type Condition = Exclude<ColumnFilter, { type: "set" }>["conditions"][number];
 
 function isBlankMatch(match: string): boolean {
   return match === "blank" || match === "notBlank";
 }
-function setValueKey(value: string | number | null): string {
-  if (value === null) return "null:";
-  return `${typeof value}:${String(value)}`;
-}
 
 /** @internal Filter popup state stays with its owning grid. */
-export class FilterPopupService {
-  private anchor: HTMLElement | null = null;
-  private detachPopup?: (restoreFocus?: boolean) => void;
-  private conditionSelect: SelectControl | null = null;
+export class FilterPopupService extends HeaderPopup {
+  constructor(private core: FilterPopupContext) { super(); }
 
-  constructor(private core: FilterPopupContext) {}
-
-  toggle(column: Column, anchor: HTMLElement): void {
-    const wasOpen = this.anchor === anchor;
-    this.close();
-    if (!wasOpen) this.open(column, anchor);
-  }
-
-  private open(column: Column, anchor: HTMLElement): void {
+  protected open(column: Column, anchor: HTMLElement): void {
     const filter = this.core.rowModel.getFilterModel()[column.id] ?? null;
     const type = filter?.type ?? column.filterType;
-    const panel = el("div", "mach-filter-panel");
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", anchor.title);
+    const panel = el("div", "mach-filter-panel", { role: "dialog", "aria-label": anchor.title });
 
     const apply = (next: ColumnFilter | null) => {
       this.core.applyColumnFilter(column, next);
@@ -65,25 +49,7 @@ export class FilterPopupService {
     );
     panel.appendChild(footer);
 
-    this.anchor = anchor;
-    this.detachPopup = openAnchoredDialog(panel, anchor, this.core.skeleton.root,
-      (focus) => this.close(focus), (target) => this.conditionSelect?.contains(target) ?? false,
-      () => this.conditionSelect?.close(true) ?? false);
-    const firstInput = panel.querySelector<HTMLElement>(".mach-filter-select-trigger, input");
-    firstInput?.focus({ preventScroll: true });
-  }
-
-  close(restoreFocus = false): void {
-    this.conditionSelect?.destroy();
-    this.conditionSelect = null;
-    this.anchor = null;
-    const detach = this.detachPopup;
-    this.detachPopup = undefined;
-    detach?.(restoreFocus);
-  }
-
-  destroy(): void {
-    this.close();
+    this.mount(panel, anchor, this.core.skeleton.root);
   }
 
   private buildConditionBody(
@@ -92,33 +58,52 @@ export class FilterPopupService {
     filter: ColumnFilter | null,
     apply: (filter: ColumnFilter | null) => void
   ): ReadFilter {
-    const existing =
-      filter && filter.type !== "set" && filter.conditions.length > 0 ? filter.conditions[0] : null;
-    const currentMatch: ConditionMatch =
-      existing?.match ?? (type === "text" ? "contains" : "equals");
-    const { el: selectControl, native: select } = this.createConditionSelect(type, currentMatch);
-    const valueInput = this.createConditionInput(type);
-    const value2Input = this.createConditionInput(type, true);
-    this.populateConditionInputs(type, currentMatch, existing, valueInput, value2Input);
-    this.updateConditionInputVisibility(currentMatch, valueInput, value2Input);
-    select.addEventListener("change", () => {
-      this.updateConditionInputVisibility(select.value, valueInput, value2Input);
-    });
-
+    const model = filter?.type === type ? filter : null;
     const body = el("div", "mach-filter-body");
-    body.append(selectControl, valueInput, value2Input);
     panel.appendChild(body);
-    const readFilter = () => this.readConditionFilter(type, select.value, valueInput.value, value2Input.value);
-    const applyOnEnter = (event: KeyboardEvent) => {
-      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) apply(readFilter());
+    const conditions = model?.conditions.length ? model.conditions : [undefined];
+    const readers = conditions.map((entry, index) => {
+      if (index) body.append(model?.operator === "or" ? "OR" : "AND");
+      return this.appendCondition(body, type, entry);
+    });
+    const read = (): ColumnFilter | null => {
+      const conditions = readers.map(reader => reader()).filter(Boolean);
+      return conditions.length ? { ...model, type, conditions } as ColumnFilter : null;
     };
-    valueInput.addEventListener("keydown", applyOnEnter);
-    value2Input.addEventListener("keydown", applyOnEnter);
-    return readFilter;
+    body.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+      // Closing restores focus to the trigger. Enter must not activate it again.
+      event.preventDefault();
+      apply(read());
+    });
+    return read;
   }
 
-  private createConditionSelect(type: ConditionFilterType, current: ConditionMatch): SelectControl {
-    const control = createSelectControl({
+  private appendCondition(body: HTMLElement, type: ConditionFilterType, existing?: Condition) {
+    const match = existing?.match ?? (type === "text" ? "contains" : "equals");
+    const { el: control, native: select } = this.createConditionSelect(type, match);
+    const input = el("input", "mach-filter-input", { type });
+    const end = el("input", "mach-filter-input mach-filter-input--second", { type });
+    const fill = (input: HTMLInputElement, value?: number | string) => {
+      if (value != null) input.value = type === "date" ? String(value).slice(0, 10) : String(value);
+      return input.value;
+    };
+    const first = fill(input, existing?.value);
+    const last = fill(end, existing && "value2" in existing ? existing.value2 : undefined);
+    const update = () => {
+      input.style.display = isBlankMatch(select.value) ? "none" : "";
+      end.style.display = select.value === "inRange" ? "" : "none";
+    };
+    update();
+    select.addEventListener("change", update);
+    body.append(control, input, end);
+    // Date inputs may show only the calendar portion of a saved timestamp.
+    return () => existing && select.value === match && first === input.value && last === end.value
+      ? existing : this.readCondition(type, select.value, input.value, end.value);
+  }
+
+  private createConditionSelect(type: ConditionFilterType, current: ConditionMatch) {
+    return this.select({
       ariaLabel: "Filter condition",
       options: FILTER_MATCHES[type].map((match) => ({
         value: match,
@@ -136,72 +121,28 @@ export class FilterPopupService {
       },
       themeSource: this.core.skeleton.root
     });
-    this.conditionSelect = control;
-    return control;
-  }
-
-  private createConditionInput(type: ConditionFilterType, second = false): HTMLInputElement {
-    const className = `mach-filter-input${second ? " mach-filter-input--second" : ""}`;
-    const input = el("input", className);
-    input.type = type;
-    return input;
-  }
-
-  private populateConditionInputs(
-    type: ConditionFilterType,
-    match: ConditionMatch,
-    existing: Exclude<ColumnFilter, { type: "set" }>["conditions"][number] | null,
-    valueInput: HTMLInputElement,
-    value2Input: HTMLInputElement
-  ): void {
-    if (existing?.value != null && !isBlankMatch(match)) {
-      valueInput.value = type === "date" ? String(existing.value).slice(0, 10) : String(existing.value);
-    }
-    if (existing && "value2" in existing && existing.value2 != null) {
-      value2Input.value = type === "date" ? String(existing.value2).slice(0, 10) : String(existing.value2);
-    }
-  }
-
-  private updateConditionInputVisibility(
-    match: string,
-    valueInput: HTMLInputElement,
-    value2Input: HTMLInputElement
-  ): void {
-    valueInput.style.display = isBlankMatch(match) ? "none" : "";
-    value2Input.style.display = match === "inRange" ? "" : "none";
   }
 
   private buildSetBody(panel: HTMLElement, column: Column, filter: ColumnFilter | null): ReadFilter {
-    const def = column.colDef;
-    const params = def.filterParams;
-    let values: (string | number | null)[];
-
-    if (params?.values) {
-      values = params.values;
-    } else {
-      const seen = new Set<string>();
-      values = [];
+    const params = column.colDef.filterParams;
+    const values = new Set(params?.values);
+    if (!params?.values) {
       const nodes = this.core.rowModel.getAllNodes();
       const cap = Math.min(nodes.length, params?.maxValues ?? 500);
-      for (let i = 0; i < cap; i++) {
-        const v = this.core.readCellValue(nodes[i], column);
-        const key = setValueKey(v == null ? null : v);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        values.push(v);
-      }
+      for (let i = 0; i < cap; i++) values.add(this.core.readCellValue(nodes[i], column) ?? null);
     }
 
-    const selected = new Set<string>(
-      (filter?.type === "set" ? filter.values : values).map(setValueKey)
-    );
+    const restored = filter?.type === "set" ? filter : null;
+    const selected = new Set(restored?.values ?? values);
+    // Remote pages and capped samples are not the whole domain.
+    for (const value of selected) values.add(value);
+    let changed = false;
 
     const search = el("input", "mach-filter-input mach-filter-input--search");
     search.type = "text";
     search.placeholder = this.core.getLocaleText("search");
 
     const list = el("div", "mach-filter-set-list");
-    const valueByKey = new Map(values.map((value) => [setValueKey(value), value ?? null]));
 
     const renderList = (query: string) => {
       list.textContent = "";
@@ -209,14 +150,14 @@ export class FilterPopupService {
       for (const v of values) {
         const text = v == null ? this.core.getLocaleText("emptySetLabel") : String(v);
         if (q && !text.toLowerCase().includes(q)) continue;
-        const key = setValueKey(v);
         const label = el("label", "mach-filter-set-item");
         const cb = el("input");
         cb.type = "checkbox";
-        cb.checked = selected.has(key);
+        cb.checked = selected.has(v);
         cb.addEventListener("change", () => {
-          if (cb.checked) selected.add(key);
-          else selected.delete(key);
+          changed = true;
+          if (cb.checked) selected.add(v);
+          else selected.delete(v);
         });
         const span = el("span");
         span.textContent = text;
@@ -233,26 +174,17 @@ export class FilterPopupService {
     panel.appendChild(body);
     // Selection belongs to the popup, including values hidden by the search.
     return () => {
-      const picked = [];
-      for (const [key, value] of valueByKey) if (selected.has(key)) picked.push(value);
-      return picked.length && picked.length < valueByKey.size ? { type: "set", values: picked } : null;
+      if (!changed) return restored;
+      return selected.size && selected.size < values.size ? { type: "set", values: [...selected] } : null;
     };
   }
 
-  private readConditionFilter(type: ConditionFilterType, match: string, raw: string, end: string): ColumnFilter | null {
-    if (isBlankMatch(match)) {
-      return { type, conditions: [{ match }] } as ColumnFilter;
-    }
-    if (raw === "" && match !== "inRange") return null;
-    const number = type === "number";
-    const value = number ? Number(raw) : raw;
-    if (Number.isNaN(value)) return null;
-    if (type === "text" || match !== "inRange") {
-      return { type, conditions: [{ match, value }] } as ColumnFilter;
-    }
-    const value2 = end ? (number ? Number(end) : end) : value;
-    if (Number.isNaN(value2)) return null;
-    return { type, conditions: [{ match, value, value2 }] } as ColumnFilter;
+  private readCondition(type: ConditionFilterType, match: string, raw: string, end: string) {
+    if (isBlankMatch(match)) return { match };
+    if (raw === "") return null;
+    const value = type === "number" ? Number(raw) : raw;
+    if (match !== "inRange") return { match, value };
+    const value2 = type === "number" ? Number(end || raw) : end || raw;
+    return { match, value, value2 };
   }
-
 }

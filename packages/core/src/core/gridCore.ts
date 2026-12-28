@@ -634,8 +634,7 @@ export class GridCore<TData = any> {
     const model = this.rowModel.getFilterModel();
     if (filter) model[column.id] = filter;
     else delete model[column.id];
-    this.rowModel.setFilterModel(model);
-    this.applyFilterModel();
+    if (this.rowModel.setFilterModel(model)) this.applyFilterModel();
   }
 
   applyFilterModel(): void {
@@ -890,7 +889,7 @@ export class GridCore<TData = any> {
       }
     }
     if (this.gridOptions.treeData && this.columnModel.getRowGroupColumns().length > 0) {
-      this.warnOnce("treeData:rowGroup", "[mach-table] treeData 与 rowGroup 不支持同时启用，行分组已被忽略");
+      this.warnOnce("treeData:rowGroup", "[mach-table] treeData 已启用，忽略 rowGroup");
     }
   }
 
@@ -954,9 +953,11 @@ export class GridCore<TData = any> {
     this.validateDefs(this.columnModel.getColumnDefs());
     this.bodyRenderer.invalidateAllRowHeights();
     this.headerRenderer.build();
+    const focused = this.editingService.prepareColumnChange();
     this.bodyRenderer.rebuildPool();
     this.pinnedRowsRenderer.rebuild();
     this.relayout();
+    if (focused?.isConnected) focused.focus({ preventScroll: true });
     this.emit("displayedColumnsChanged", {});
   }
 

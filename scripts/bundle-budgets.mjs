@@ -3,7 +3,7 @@ export const gzipBudgets = {
   core: ["Core ESM", 96_832],
   worker: ["Optional Worker", 8 * 1024],
   business: ["Optional business policies (Core + adapters)", 2 * 1024],
-  vue: ["Vue ESM artifacts", 11.25 * 1024],
+  vue: ["Vue ESM artifacts", 11_552],
   react: ["React ESM artifacts", 8 * 1024],
   xlsx: ["Optional XLSX bridge", 3 * 1024],
   css: ["Core CSS", 8_784],

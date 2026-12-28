@@ -58,6 +58,73 @@ describe("rich tooltip", () => {
     api.destroy();
   });
 
+  it("gives rich body tooltips sole ownership and restores native titles when disabled", () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const nativeTitle = vi.fn(({ value }: { value: unknown }) => `原生 ${value}`);
+    const readValue = vi.fn(({ data }: { data: Row | null }) => data?.name ?? "");
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name", valueGetter: readValue, tooltipValueGetter: nativeTitle }],
+      rowData: rows,
+      pinnedTopRowData: [rows[1]],
+      tooltipShowDelay: 0,
+      tooltipComponent: ({ formatted }) => `提示 ${formatted}`
+    });
+
+    try {
+      const cell = () => cellAt(host, 0, "name");
+      expect(cell().hasAttribute("title")).toBe(false);
+      expect(host.querySelector(".mach-pinned-row [data-col-id=name]")?.getAttribute("title")).toBe("原生 b");
+      nativeTitle.mockClear();
+      readValue.mockClear();
+      cell().dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(1);
+      expect(document.querySelector(".mach-tooltip")?.textContent).toBe("提示 a");
+      expect(nativeTitle).not.toHaveBeenCalled();
+      expect(readValue).toHaveBeenCalledTimes(1);
+
+      api.updateOptions({ tooltipComponent: undefined });
+      expect(document.querySelector(".mach-tooltip")).toBeNull();
+      expect(cell().title).toBe("原生 a");
+
+      api.updateOptions({ tooltipComponent: () => "新提示" });
+      expect(cell().hasAttribute("title")).toBe(false);
+      cell().dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(1);
+      expect(document.querySelector(".mach-tooltip")?.textContent).toBe("新提示");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
+  it("only reads the hovered cell after its delay and cannot reopen a destroyed grid's tooltip", () => {
+    vi.useFakeTimers();
+    const host = createHost();
+    const read = vi.fn(({ data }: { data: Row | null }) => data?.name ?? "");
+    const render = vi.fn(({ api }: { api: GridApi<Row> }) => {
+      api.destroy();
+      return "已关闭";
+    });
+    const api = createGrid<Row>(host, {
+      columnDefs: [{ field: "name", valueGetter: read }], rowData: rows,
+      tooltipComponent: render, tooltipShowDelay: 100
+    });
+    try {
+      read.mockClear();
+      cellAt(host, 0, "name").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      cellAt(host, 1, "name").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      expect(read).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(101);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".mach-tooltip")).toBeNull();
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("respects tooltipShowDelay and suppresses native title", () => {
     vi.useFakeTimers();
     const host = createHost();

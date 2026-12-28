@@ -15,7 +15,7 @@ import type {
   SaveChangesHandler
 } from "@agile-team/mach-table";
 import { resolveSaveConflict } from "@agile-team/mach-table";
-import { revealGridRow, type GridRowRevealOptions } from "@agile-team/mach-table/adapter";
+import { captureGridSaveTargets, revealGridRow, type GridRowRevealOptions } from "@agile-team/mach-table/adapter";
 import type { UseMachTableReturn } from "./useMachTable";
 
 export interface UseMachTableEditingOptions<TData = any> {
@@ -104,16 +104,7 @@ export function useMachTableEditing<TData = any>(
     // cannot be cancelled. The caller still receives that request's outcome.
     const isCurrentSave = (): boolean =>
       saveGeneration === generation && table.api.value === api && !api.isDestroyed();
-    const targets = api.editing.getDirtyRowIds()
-      .filter((rowId) => !rowIds || rowIds.includes(rowId))
-      .map((rowId) => { const node = api.rows.getById(rowId); return { rowId, node, data: node?.data }; });
-    // A data reload may keep the same API and business IDs while replacing
-    // their nodes. Such a response must not offer conflicts for the new rows.
-    const isCurrentResult = (rowId?: string): boolean => {
-      const selected = rowId === undefined ? targets : targets.filter((target) => target.rowId === rowId);
-      return isCurrentSave() && selected.every(({ rowId: id, node, data }) =>
-        api.rows.getById(id) === node && node?.data === data);
-    };
+    const isCurrentResult = captureGridSaveTargets(api, rowIds, isCurrentSave);
     try {
       const result = await api.editing.save(handler, rowIds);
       if (!isCurrentResult()) return result;

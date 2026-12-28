@@ -19,6 +19,70 @@ function mount(extra: GridOptions<Row> = {}): GridCore<Row> {
 }
 
 describe("selection snapshots after data commits", () => {
+  it("resolves a keyless batch in at most one pass, preserving first identity and request order", () => {
+    const rows = Array.from({ length: 128 }, (_, index) => ({ id: String(index), status: "draft" }));
+    const core = mount({ rowKey: undefined, rowData: [...rows, rows[23]] });
+    const nodes = core.rowModel.getAllNodes();
+    let reads = 0;
+    for (const node of nodes) {
+      const data = node.data;
+      Object.defineProperty(node, "data", { configurable: true, get: () => { reads++; return data; } });
+    }
+    // Count lookup work separately from the existing selection publication and cell refresh.
+    const original = core.selectionService.applySelection.bind(core.selectionService);
+    let lookupReads = 0;
+    vi.spyOn(core.selectionService, "applySelection").mockImplementation((...args) => {
+      lookupReads = reads;
+      return original(...args);
+    });
+    const changed = vi.fn();
+    core.api.on("selectionChanged", changed);
+    core.api.selection.setRows([rows[120], ...rows.slice(23, 40), rows[23], { ...rows[0] }]);
+    expect(lookupReads).toBeLessThanOrEqual(nodes.length);
+    expect(core.api.selection.getIds()).toEqual([nodes[120].id, ...nodes.slice(23, 40).map(node => node.id)]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0][0].selectedRows).toEqual([...rows.slice(23, 40), rows[120]]);
+    reads = 0;
+    core.api.selection.setRows([rows[1], rows[0]]);
+    expect(lookupReads).toBe(2);
+    reads = 0;
+    core.api.selection.setRows([rows[0]]);
+    expect(lookupReads).toBe(1);
+  });
+
+  it("uses the first eligible requested row in single mode and keeps unmatched clearOthers semantics", () => {
+    const rows = [{ id: "first", status: "draft" }, { id: "second", status: "draft" }];
+    const { api } = mount({ rowKey: undefined, rowData: rows, rowSelection: "single" });
+    api.selection.setRows([{ ...rows[0] }, rows[1], rows[0]]);
+    expect(api.selection.getRows()).toEqual([rows[1]]);
+    api.selection.setRows([{ ...rows[0] }, { ...rows[1] }], false);
+    expect(api.selection.getRows()).toEqual([rows[1]]);
+    api.selection.setRows([{ ...rows[0] }, { ...rows[1] }]);
+    expect(api.selection.getRows()).toEqual([]);
+  });
+
+  it("preserves strict equality for keyless primitive rows", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const core = new GridCore<number>(host, { rowData: [0, NaN, 7], columnDefs: [], rowSelection: "multiple" });
+    try {
+      core.api.selection.setRows([7, NaN, -0]);
+      expect(core.api.selection.getRows()).toEqual([0, 7]);
+    } finally { core.destroy(); }
+  });
+
+  it("removes a previously selected disabled row without clearing other rows", () => {
+    let locked = false;
+    const core = mount({
+      columnDefs: [{ field: "id", checkboxSelection: true, selectable: ({ data }) => !locked || data?.id !== "1" }]
+    });
+    core.api.selection.selectAll();
+    locked = true;
+    core.api.selection.setById("1", false, true);
+    expect(core.api.selection.getIds()).toEqual(["2"]);
+    core.api.selection.clear();
+    expect(core.api.selection.getIds()).toEqual([]);
+  });
+
   it("does not refresh the selection header or publish when both data snapshots have no selection", () => {
     const core = mount();
     const refresh = vi.spyOn(core.headerRenderer, "refreshSelectAllCheckbox");
@@ -107,6 +171,28 @@ describe("selection snapshots after data commits", () => {
     api.rows.transact({ remove: [parent] });
     expect(api.selection.getIds()).toEqual([]);
     expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it("keeps disabled parents out of the selected rows when a keyed tree is rebuilt", async () => {
+    const rows = [{ id: "parent", status: "locked", children: [{ id: "child", status: "ready" }] }];
+    const { api } = mount({
+      rowData: rows, treeData: true, defaultExpandAll: true,
+      columnDefs: [{ colId: "sel", checkboxSelection: true, selectable: ({ data, rowIndex }) => data?.status !== "locked" && rowIndex >= 0 }]
+    });
+    api.selection.setById("child");
+    const observed: string[][] = [];
+    api.on("modelUpdated", () => observed.push(api.selection.getIds()));
+    api.rows.setData(rows);
+    api.rows.transact({ add: [{ id: "other", status: "ready" }] });
+    const pending = api.rows.transactAsync({ remove: [{ id: "other", status: "ready" }] });
+    api.rows.flushTransactions();
+    await pending;
+    expect(observed).toEqual([["child"], ["child"], ["child"]]);
+    expect(api.selection.getIds()).toEqual(["child"]);
+    expect(api.rows.getById("parent")?.selected).toBe(false);
+    api.rows.transact({ update: [{ id: "child", status: "locked" }] });
+    expect(api.selection.getRows()).toEqual([]);
+    expect(api.rows.getById("child")?.selected).toBe(false);
   });
 
   it("detaches a removed tree child before the same transaction reuses its ID for a new root", () => {

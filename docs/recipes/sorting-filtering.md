@@ -57,6 +57,10 @@ api.filtering.isPresent("amount");
 
 多条件：`conditions` 数组 + `operator: "and" | "or"`（默认 and）。模型可直接 JSON 序列化——适合"保存我的筛选"功能。
 
+表头筛选面板会完整显示已恢复的组合条件，保留原来的 AND 或 OR 关系。集合筛选会保留当前页没有的已选值。未修改条件时点击应用，不会重复触发查询。
+
+`api.filtering.getModel()` 和 `api.state.get().filterModel` 返回独立快照。修改快照后调用 `api.filtering.setModel(model)` 才会更新表格。
+
 ### 全局快速过滤
 
 ```ts

@@ -4,16 +4,16 @@ import { useMachTable, type UseMachTableReturn } from "./useMachTable";
 import { useMachTableEditing, type UseMachTableEditingOptions, type UseMachTableEditingReturn } from "./useMachTableEditing";
 import type { UseMachTableQueryReturn } from "./useMachTableQuery";
 
-export interface UseMachTableControllerOptions<TData> {
+export interface UseMachTableControllerOptions<TData, TQuery = Record<string, unknown>> {
   /** Pass the result of useMachTableQuery for remote workflows. */
-  query?: UseMachTableQueryReturn<TData>;
+  query?: UseMachTableQueryReturn<TData, GridOptions<TData>, TQuery>;
   editing?: UseMachTableEditingOptions<TData>;
   initialSearch?: string;
 }
 
-export interface UseMachTableControllerReturn<TData> {
+export interface UseMachTableControllerReturn<TData, TQuery = Record<string, unknown>> {
   table: UseMachTableReturn<TData>;
-  query: UseMachTableQueryReturn<TData> | null;
+  query: UseMachTableQueryReturn<TData, GridOptions<TData>, TQuery> | null;
   editing: UseMachTableEditingReturn<TData>;
   bindings: GridOptions<TData>;
   search: string;
@@ -27,9 +27,9 @@ export interface UseMachTableControllerReturn<TData> {
 }
 
 /** Cohesive React controller for API readiness, selection, editing and toolbar commands. */
-export function useMachTableController<TData>(
-  options: UseMachTableControllerOptions<TData> = {}
-): UseMachTableControllerReturn<TData> {
+export function useMachTableController<TData, TQuery = Record<string, unknown>>(
+  options: UseMachTableControllerOptions<TData, TQuery> = {}
+): UseMachTableControllerReturn<TData, TQuery> {
   const table = useMachTable<TData>();
   const editing = useMachTableEditing(table, options.editing);
   const [localSelection, setLocalSelection] = useState<TData[]>([]);
@@ -104,7 +104,7 @@ export function useMachTableController<TData>(
 }
 
 function useControllerSearch<TData>(
-  { api, apiRef }: UseMachTableReturn<TData>, query: UseMachTableQueryReturn<TData> | null, initialSearch: string | undefined
+  { api, apiRef }: UseMachTableReturn<TData>, query: Pick<UseMachTableQueryReturn<TData>, "quickFilterText" | "setQuickFilterText"> | null, initialSearch: string | undefined
 ) {
   const [localSearch, setLocalSearch] = useState(initialSearch ?? "");
   const initialRemoteSearch = useRef(initialSearch);

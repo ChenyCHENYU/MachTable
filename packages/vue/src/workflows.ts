@@ -14,6 +14,7 @@ export { useMachTableQuery } from "./useMachTableQuery";
 export type {
   MachTablePageRequest,
   MachTablePageResult,
+  MachTableQueryBindings,
   MachTableQuerySource,
   MachTableRemoteSelectionState,
   UseMachTableQueryOptions,

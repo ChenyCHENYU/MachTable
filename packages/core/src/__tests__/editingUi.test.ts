@@ -23,6 +23,65 @@ function flush(): Promise<void> {
 }
 
 describe("polished editing UI", () => {
+  it.each(["cell", "fullRow"] as const)("settles %s edit before a follow-up action", async (editType) => {
+    const host = createHost();
+    const api = createGrid<Person>(host, {
+      editType,
+      columnDefs: [{ field: "name", editable: true, validate: async (value) => !!value || "Required" }],
+      rowData: [{ id: "1", name: "Before", age: 20, status: "active" }],
+      rowKey: "id"
+    });
+    try {
+      expect(await api.editing.stop()).toBe(false);
+      expect(await api.editing.commit()).toBe(true);
+      expect(api.editing.startCell({ rowIndex: 0, colId: "name" })).toBe(true);
+      const input = host.querySelector<HTMLInputElement>(".mach-editor-input")!;
+      input.value = "";
+      expect(await api.editing.commit()).toBe(false);
+      expect(host.querySelector(".mach-editor-input")).toBe(input);
+      expect(api.rows.getById("1")?.data?.name).toBe("Before");
+
+      input.value = "After";
+      expect(await api.editing.commit()).toBe(true);
+      expect(host.querySelector(".mach-editor-input")).toBeNull();
+      expect(api.rows.getById("1")?.data?.name).toBe("After");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+    expect(await api.editing.commit()).toBe(false);
+  });
+
+  it.each([false, true])("settles pending validation without reviving queued editors (destroyed=%s)", async (destroyed) => {
+    const host = createHost();
+    let accept!: (value: true) => void;
+    const validate = vi.fn(() => new Promise<true>((resolve) => { accept = resolve; }));
+    const api = createGrid<Person>(host, {
+      columnDefs: [{ field: "name", editable: true, validate }],
+      rowData: [
+        { id: "1", name: "Before", age: 20, status: "active" },
+        { id: "2", name: "Second", age: 22, status: "active" }
+      ],
+      rowKey: "id"
+    });
+    try {
+      api.editing.startCell({ rowIndex: 0, colId: "name" });
+      host.querySelector<HTMLInputElement>(".mach-editor-input")!.value = "After";
+      api.editing.startCell({ rowIndex: 1, colId: "name" });
+      const settled = api.editing.commit();
+      if (destroyed) api.destroy();
+      accept(true);
+
+      expect(await settled).toBe(!destroyed);
+      expect(validate).toHaveBeenCalledOnce();
+      expect(host.querySelector(".mach-editor-input")).toBeNull();
+      if (!destroyed) expect(api.rows.getById("1")?.data?.name).toBe("After");
+    } finally {
+      api.destroy();
+      host.remove();
+    }
+  });
+
   it("renders a subtle cell edit affordance and inline confirm/cancel controls", async () => {
     const host = createHost();
     const api = createGrid<Person>(host, {

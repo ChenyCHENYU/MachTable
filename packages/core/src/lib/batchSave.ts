@@ -8,24 +8,34 @@ import type {
 import type { GridApi } from "../types/api";
 import { getByPath } from "./path";
 
-function cloneSnapshotData<T>(data: T): T {
+/** Tie a save result to the submitted nodes and their data, even if a reload reuses the same IDs. */
+export function captureGridSaveTargets<T>(
+  api: GridApi<T>,
+  rowIds: readonly string[] | undefined,
+  ownsGrid: () => boolean
+): (rowId?: string) => boolean {
+  const requested = rowIds && new Set(rowIds);
+  const targets = new Map<string, () => boolean>();
+  for (const id of api.editing.getDirtyRowIds()) {
+    if (requested && !requested.has(id)) continue;
+    const node = api.rows.getById(id);
+    const data = node?.data;
+    targets.set(id, () => api.rows.getById(id) === node && node?.data === data);
+  }
+  return (id) => {
+    if (!ownsGrid()) return false;
+    if (id !== undefined) return targets.get(id)?.() ?? false;
+    for (const current of targets.values()) if (!current()) return false;
+    return true;
+  };
+}
+
+export function cloneSnapshotData<T>(data: T): T {
   try { if (typeof structuredClone === "function") return structuredClone(data); }
   catch { /* rows with platform values use a shallow snapshot */ }
   if (Array.isArray(data)) return [...data] as T;
   if (data != null && typeof data === "object") return { ...data };
   return data;
-}
-
-export function createSaveSnapshot<TData>(
-  changes: readonly GridChange<TData>[],
-  rowIds?: readonly string[]
-): GridChange<TData>[] {
-  const ids = rowIds ? new Set(rowIds.map(String)) : null;
-  return changes.filter((change) => !ids || ids.has(change.rowId)).map((change) => ({
-    ...change,
-    data: cloneSnapshotData(change.data),
-    cells: change.cells.map((cell) => ({ ...cell }))
-  }));
 }
 
 function normalizeIssue<T extends SaveChangeIssue>(issue: T, submittedIds: ReadonlySet<string>): T | null {
@@ -71,7 +81,7 @@ export function normalizeBatchSaveResult<TData>(
   const failures = uniqueIssues(response?.failures, submittedIds, blocked);
   const explicitlySaved = response?.savedRowIds == null
     ? null
-    : new Set(response.savedRowIds.map(String).filter(id => submittedIds.has(id)));
+    : new Set(response.savedRowIds.map(String));
   const saved = submitted.filter((change) =>
     !blocked.has(change.rowId) && (explicitlySaved == null || explicitlySaved.has(change.rowId))
   );

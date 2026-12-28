@@ -69,7 +69,11 @@ const columns = defineVueColumns<Row>([
 
 业务列优先用 `defineVueColumns()` 的 `render(row, index, params)` 返回 VNode；它保留 Vue 应用上下文、支持原位刷新，并遵循全局、表格和单列对齐配置。复杂页面编排仍可使用 `#cell-*` 具名插槽，具名插槽会显式覆盖同列 `render`。常规场景只需列、数据与场景选择。业务确有较多实例参数时，可用一次 `v-bind="tableConfig"` 注入；`rowData`、`columnDefs` 和实例 `ref` 保持显式，便于看清数据来源。
 
+`defineVueTableConfig({ rowData: rows, columnDefs })` 可从已有类型的行数据推断内联 `render`，分组子列也保留整行类型。已知字段使用同一入口的 `createColumnHelper<Row>()`，其 `accessor()` 同时检查字段路径和值类型，并支持 Vue `render`；`display()` 和 `group()` 也保留对应类型，不增加运行时包装。共享外观配置使用 `satisfies MachTableVueProps` 保留窄类型，随后与业务数据组合。见 [Vue 类型配置](https://github.com/ChenyCHENYU/MachTable/blob/main/docs/guide/vue.md)。
+
 同名插槽的内容或函数替换会更新对应 Vue 内容，不要求重新传列或调用刷新；稳定插槽的响应式更新不会重建正在编辑的输入。查询与组合控制器也统一归属当前作用域，首次请求中同步退出页面会立即取消并清理监听。
+
+`useMachTableQuery()` 返回的 `bindings.pagination` 保留完整服务端分页类型，无需再判断是否为布尔值。查询继续存续、表格实例被替换时，会恢复查询当前的排序与筛选条件，包含空值和手动模式，不额外请求。明确传入 `query` 的 Vue Controller 可直接访问非空的 `controller.query`；外部 `loading: false` 不会掩盖正在进行的远程查询。
 
 未声明 `#loading` / `#empty` 时直接使用 Core 的主题色数据条动效与插画空态；减少动画设置下静止展示。需要品牌化时再提供 slot，无需每页重复维护状态组件。
 

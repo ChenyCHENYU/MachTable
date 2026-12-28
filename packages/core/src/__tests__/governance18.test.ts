@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { captureGridSaveTargets } from "../adapter";
 import {
   advancedFilterCondition,
   advancedFilterGroup,
@@ -305,6 +306,25 @@ describe("0.17 advanced filters and saved views", () => {
 });
 
 describe("0.17 batch save review and conflict resolution", () => {
+  it("tracks only the requested dirty rows and rejects stale results for a replaced record", () => {
+    const api = createRowsGrid();
+    for (const rowIndex of [0, 1]) {
+      api.editing.startCell({ rowIndex, colId: "name" });
+      document.querySelector<HTMLInputElement>(".mach-editor-input")!.value = "Edited";
+      api.editing.stop();
+    }
+    const current = captureGridSaveTargets(api, ["2", "3"], () => !api.isDestroyed());
+    expect(current()).toBe(true);
+    expect(current("1")).toBe(false);
+    expect(current("3")).toBe(false);
+    api.rows.transact({ update: [{ ...rows[0], name: "Unrelated" }] });
+    expect(current("2")).toBe(true);
+    api.rows.transact({ update: [{ ...rows[1], name: "Replaced" }] });
+    expect(current()).toBe(false);
+    expect(current("2")).toBe(false);
+    api.destroy();
+  });
+
   it("releases an active full-row draft before replacing local data", () => {
     const api = createRowsGrid();
     expect(api.editing.startRow(0)).toBe(true);

@@ -17,6 +17,13 @@ pnpm exec playwright install chromium firefox webkit
 pnpm test:e2e
 ```
 
+在 macOS 上，若 WebKit 连续创建上下文后卡在 `page.goto`，可用空白页检查是否也会复现。本项目在 Playwright 1.62.1 的一次本机验证中，第 64 个上下文的空白页导航超时。遇到相同现象时，可分两次运行完整的 WebKit 用例，每批使用独立浏览器进程。
+
+```bash
+pnpm exec playwright test --project=webkit --shard=1/2
+pnpm exec playwright test --project=webkit --shard=2/2
+```
+
 ## 架构约束
 
 - Core 保持零运行时依赖。

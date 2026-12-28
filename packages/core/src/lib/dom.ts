@@ -107,6 +107,12 @@ export function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+/** Nearest offset that shows the item, or keeps the viewport inside an oversized item. */
+export function nearestScrollOffset(offset: number, start: number, end: number, viewportSize: number): number {
+  const endAligned = end - viewportSize;
+  return clamp(offset, Math.min(start, endAligned), Math.max(start, endAligned));
+}
+
 /** Keep interactive overlays in the modal's stacking and focus scope. */
 export function mountPortal(panel: HTMLElement, anchor: Element, source: HTMLElement | null): void {
   const modal = '[aria-modal="true"],dialog[open]';
@@ -146,15 +152,3 @@ export function nextUid(prefix = "rg"): string {
 export function toPx(n: number): string {
   return `${n}px`;
 }
-
-export const FILTER_ICON =
-  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h12L9.5 8v4.5L6.5 14V8L2 3.5z"/></svg>';
-
-export const SORT_ASC_ICON =
-  '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><path d="M8 3l4 5H4l4-5z"/></svg>';
-
-export const SORT_DESC_ICON =
-  '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><path d="M8 13l4-5H4l4 5z"/></svg>';
-
-export const COLUMN_TOOLS_ICON =
-  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="M2 4h3m3 0h6M2 8h7m3 0h2M2 12h1m3 0h8"/><circle cx="6.5" cy="4" r="1.35"/><circle cx="10.5" cy="8" r="1.35"/><circle cx="4.5" cy="12" r="1.35"/></svg>';

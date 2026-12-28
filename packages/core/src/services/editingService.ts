@@ -41,6 +41,7 @@ interface MountedEditor {
 }
 
 interface CellEditingState extends MountedEditor {
+  pinned: Column["pinned"];
   node: RowNode<any>;
   column: Column;
   oldValue: any;
@@ -53,6 +54,7 @@ interface RowDraft {
   oldValue: any;
   value: any;
   mounted: MountedEditor | null;
+  readFailed?: boolean;
   error?: string;
 }
 
@@ -173,6 +175,7 @@ export class EditingService {
     });
 
     this.cellEditing = {
+      pinned: column.pinned,
       node,
       column,
       editor,
@@ -226,9 +229,29 @@ export class EditingService {
     return true;
   }
 
+  /** Keep the draft in the new column window, without taking focus away from header tools. */
+  prepareColumnChange(): HTMLElement | undefined {
+    const active = this.cellEditing;
+    if (!active) return;
+    this.core.columnModel.scrollColumnIntoView(active.column);
+    const focused = (active.cell.getRootNode() as Document | ShadowRoot).activeElement;
+    if (active.cell.contains(focused)) return focused as HTMLElement;
+  }
+
   /** Called by BodyRenderer so row editors survive horizontal/vertical virtualization. */
   renderEditor(rowIndex: number, node: RowNode<any>, column: Column, cell: HTMLElement): boolean {
-    if (this.cellEditing) return this.cellEditing.node === node && this.cellEditing.column.id === column.id;
+    const active = this.cellEditing;
+    if (active) {
+      if (active.node !== node || active.column !== column) return false;
+      if (active.cell !== cell) {
+        // A different pane invalidates an in-flight validation, but unrelated changes keep the editor.
+        if (this.stopPromise && active.pinned !== column.pinned) return false;
+        this.mountEditor(active.editor, cell, true);
+        active.cell = cell;
+        active.pinned = column.pinned;
+      }
+      return true;
+    }
     const row = this.rowEditing;
     if (!row || row.node !== node) return false;
     const draft = row.drafts.get(column.id);
@@ -266,6 +289,14 @@ export class EditingService {
     void this.stopAsync(cancel);
   }
 
+  /** Completes the edit for an external action and invalidates any earlier queued editor move. */
+  async commit(): Promise<boolean> {
+    if (this.core.isDisposed()) return false;
+    const token = ++this.startToken;
+    if (this.isEditing() && !(await this.stopAsync())) return false;
+    return token === this.startToken && !this.core.isDisposed() && !this.isEditing();
+  }
+
   stopAsync(cancel = false): Promise<boolean> {
     if (cancel) this.startToken++;
     if (this.rowEditing) return this.stopRowAsync(cancel);
@@ -294,7 +325,6 @@ export class EditingService {
       }
     } catch (error) {
       this.core.reportError(error, source, { colId: editing.column.id, rowId: editing.node.id });
-      if (source !== "valueParser") return Promise.resolve(this.finishCellStop(editing, true, editing.oldValue));
       if (this.cellEditing === editing) this.showError(editing.editor, error instanceof Error ? error.message : String(error));
       return Promise.resolve(false);
     }
@@ -332,7 +362,9 @@ export class EditingService {
   }
 
   private commitRowEditors(row: RowEditingState): Promise<boolean> {
-    for (const draft of row.drafts.values()) this.captureRowDraft(draft);
+    for (const draft of row.drafts.values()) {
+      if (!this.captureRowDraft(draft) || this.rowEditing !== row) return Promise.resolve(false);
+    }
     const changes: InputChange[] = [];
     for (const draft of row.drafts.values()) {
       if (Object.is(draft.oldValue, draft.value)) continue;
@@ -585,16 +617,20 @@ export class EditingService {
     this.destroyMountedEditor(mounted);
   }
 
-  private captureRowDraft(draft: RowDraft, mounted = draft.mounted): void {
-    if (!mounted) return;
+  private captureRowDraft(draft: RowDraft, mounted = draft.mounted): boolean {
+    // A virtualized editor that failed to read cannot silently submit its stale draft.
+    if (!mounted) return !draft.readFailed;
     try {
       const next = mounted.editor.getValue();
       if (next !== undefined) draft.value = next;
+      draft.readFailed = false;
+      return true;
     } catch (error) {
-      this.core.reportError(error, "cellEditor.getValue", {
-        colId: draft.column.id,
-        rowId: this.rowEditing?.node.id
-      });
+      const row = this.rowEditing;
+      draft.readFailed = true;
+      this.core.reportError(error, "cellEditor.getValue", { colId: draft.column.id, rowId: row?.node.id });
+      if (row && row === this.rowEditing) this.showRowErrors(row, [{ draft, message: error instanceof Error ? error.message : String(error) }]);
+      return false;
     }
   }
 
@@ -630,7 +666,7 @@ export class EditingService {
       return null;
     }
     if (!editor || !(editor.el instanceof HTMLElement)) {
-      this.core.reportError(new Error("cellEditor must return an editor with an HTMLElement el"), "cellEditor", {
+      this.core.reportError(new Error("cellEditor.el must be an HTMLElement"), "cellEditor", {
         colId: column.id,
         rowId: node.id
       });

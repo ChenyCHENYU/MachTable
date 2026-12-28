@@ -183,10 +183,6 @@ export class ColumnModel {
     return this.sourceDefinitions;
   }
 
-  getRootChildren(): (ColumnGroup<any> | Column<any>)[] {
-    return this.rootChildren;
-  }
-
   getHeaderDepth(): number {
     return this.headerDepth;
   }
@@ -310,56 +306,64 @@ export class ColumnModel {
     return true;
   }
 
-  setColumnVisibility(colId: string, visible: boolean): void {
+  setColumnVisibility(colId: string, visible: boolean): boolean {
     const column = this.getColumn(colId);
-    if (!column || column.hide === !visible) return;
+    if (!column || column.hide === !visible) return false;
     column.hide = !visible;
     this.regroup();
+    return true;
+  }
+
+  // Project pane positions to visible siblings once per drag, key command or workbench refresh.
+  indexMoves() {
+    type Position = { index: number; last: boolean };
+    const moves = new Map<Column, Position>();
+    for (const pane of Object.values(this.columnsByPane)) {
+      const last = new Map<Column["parentGroup"], Position>();
+      for (const column of pane) {
+        const previous = last.get(column.parentGroup);
+        if (previous) previous.last = false;
+        const current = { index: previous ? previous.index + 1 : 0, last: true };
+        moves.set(column, current);
+        last.set(column.parentGroup, current);
+      }
+    }
+    return moves;
   }
 
   moveColumn(colId: string, toIndex: number): boolean {
     const column = this.getColumn(colId);
-    if (!column) return false;
-
-    const pane = this.paneOf(column);
-    const inScope = (child: Column<any>) =>
-      column.parentGroup ? true : this.paneOf(child) === pane;
-
-    const container: (ColumnGroup<any> | Column<any>)[] = column.parentGroup
-      ? column.parentGroup.children
-      : this.rootChildren;
-
+    if (!column || column.hide || !Number.isInteger(toIndex)) return false;
+    const container = column.parentGroup?.children ?? this.rootChildren;
     const siblings: Column[] = [];
     const leafSlots: number[] = [];
     container.forEach((child, index) => {
-      if (child instanceof Column && !child.hide && inScope(child)) {
+      if (child instanceof Column && !child.hide && child.pinned === column.pinned) {
         siblings.push(child);
         leafSlots.push(index);
       }
     });
     const from = siblings.indexOf(column);
-    if (from < 0) return false;
+    const target = Math.max(0, Math.min(toIndex, siblings.length - 1));
+    if (from === target) return false;
     siblings.splice(from, 1);
-    const target = Math.max(0, Math.min(toIndex, siblings.length));
     siblings.splice(target, 0, column);
-
-    leafSlots.forEach((slotIdx, i) => {
-      container[slotIdx] = siblings[i];
-    });
-    if (from !== target) {
-      this.preferredOrders.set(this.orderScope(column), siblings.filter(sibling => sibling.movable).map(sibling => sibling.id));
-    }
-
+    leafSlots.forEach((slot, i) => { container[slot] = siblings[i]; });
+    // Persist a group's logical order across pin changes, even when only one pane moved.
+    const order = column.parentGroup ? container : siblings;
+    this.preferredOrders.set(this.orderScope(column), order.flatMap(child =>
+      child instanceof Column && child.movable && !child.hide ? [child.id] : []));
     this.leafColumns = collectLeafColumns(this.rootChildren);
     this.regroup();
     return true;
   }
 
-  setColumnPinned(colId: string, pinned: PinnedDirection | null): void {
+  setColumnPinned(colId: string, pinned: PinnedDirection | null): boolean {
     const column = this.getColumn(colId);
-    if (!column || !column.movable) return;
+    if (!column || !column.movable || column.pinned === pinned) return false;
     column.pinned = pinned;
     this.regroup();
+    return true;
   }
 
   getColumnState(includeRowNumber = true): ColumnState[] {

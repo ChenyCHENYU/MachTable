@@ -43,6 +43,10 @@ export function cleanupCellContent(core: ErrorContext, cell: HTMLElement): void 
   }
 }
 
+function formatterParams(core: CellValueContext, node: RowNode<any>, column: Column, value: any) {
+  return { api: core.api, colDef: column.colDef, column, node, data: node.data, value };
+}
+
 function updateCellTooltip(
   core: CellRenderContext,
   cell: HTMLElement,
@@ -51,13 +55,13 @@ function updateCellTooltip(
   value: any,
   formatted: string
 ): void {
-  let tooltip = core.gridOptions.tooltipComponent ? "" : formatted;
-  const tooltipGetter = column.colDef.tooltipValueGetter;
+  // The rich tooltip owns body cells. Read-only pinned rows keep their native titles.
+  const native = !core.gridOptions.tooltipComponent || node.rowIndex < 0;
+  let tooltip = native ? formatted : "";
+  const tooltipGetter = native && column.colDef.tooltipValueGetter;
   if (tooltipGetter) {
     try {
-      tooltip = tooltipGetter({
-        api: core.api, colDef: column.colDef, column, node, data: node.data, value
-      }) ?? formatted;
+      tooltip = tooltipGetter(formatterParams(core, node, column, value)) ?? formatted;
     } catch (error) {
       core.reportError(error, "tooltipValueGetter", { colId: column.id, rowId: node.id });
     }
@@ -98,14 +102,7 @@ export function formatCellValueWith(core: CellValueContext, node: RowNode<any>, 
   const formatter = column.colDef.valueFormatter;
   if (formatter) {
     try {
-      const out = formatter({
-        api: core.api,
-        colDef: column.colDef,
-        column,
-        node,
-        data: node.data,
-        value
-      });
+      const out = formatter(formatterParams(core, node, column, value));
       return out == null ? "" : String(out);
     } catch (error) {
       core.reportError(error, "valueFormatter", { colId: column.id, rowId: node.id });

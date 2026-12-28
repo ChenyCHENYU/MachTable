@@ -1,10 +1,9 @@
 import type { GridCore } from "../core/gridCore";
 import { isDataRow } from "../types/row";
-import type { Column } from "./column";
 import type { TooltipParams } from "../types/params";
 import { mountPortal, unmountThemedPortal, bindListeners, el, nextUid, positionAnchoredPortal } from "../lib/dom";
 import { hasOwnOption } from "../lib/optionValues";
-import { formatCellValue } from "../render/cellContent";
+import { formatCellValueWith } from "../render/cellContent";
 
 type TooltipContext = Pick<
   GridCore<any>,
@@ -30,7 +29,7 @@ export class TooltipService {
   constructor(private core: TooltipContext) {}
 
   init(): void {
-    bindListeners(this.core.skeleton.bodyEl, true, { mouseover: this.onMouseOver, mouseleave: this.onBodyLeave });
+    this.bindBody(true);
     this.refreshHeaders();
   }
 
@@ -38,16 +37,28 @@ export class TooltipService {
     this.hide();
     this.stopHeaders?.();
     this.stopHeaders = undefined;
-    bindListeners(this.core.skeleton.bodyEl, false, { mouseover: this.onMouseOver, mouseleave: this.onBodyLeave });
+    this.bindBody(false);
   }
 
-  hide(): void {
-    this.clearTimers();
+  private bindBody(active: boolean): void {
+    bindListeners(this.core.skeleton.bodyEl, active, { mouseover: this.onMouseOver, mouseleave: this.hide });
+  }
+
+  hide = (): void => {
+    if (this.showTimer) {
+      clearTimeout(this.showTimer);
+      this.showTimer = 0;
+    }
     this.stopHeaderInteraction?.();
     this.stopHeaderInteraction = undefined;
-    this.removePanel();
+    unmountThemedPortal(this.panel);
+    this.panel = null;
     this.currentCell = null;
     this.currentHeader = null;
+  };
+
+  dismissCell(): void {
+    if (this.currentCell) this.hide();
   }
 
   dismissHeader(): void {
@@ -74,7 +85,7 @@ export class TooltipService {
         const cell = target.closest(".mach-header-label")?.closest<HTMLElement>(".mach-header-cell--leaf");
         if (cell && cell !== this.currentHeader) this.startHeader(cell, false);
       },
-      mouseout: (event: MouseEvent) => this.leaveHeader(event),
+      mouseout: this.leaveHeader,
       focusin: (event: FocusEvent) => {
         const target = event.target;
         if (target instanceof HTMLElement && target.matches(".mach-header-cell--leaf:focus-visible")) {
@@ -115,7 +126,13 @@ export class TooltipService {
         }
         close();
       },
-      scroll: close, resize: close
+      scroll: (event: Event) => {
+        // BodyRenderer dismisses on actual movement. A queued scroll from
+        // keyboard navigation has already been applied before focusin.
+        if (focused && event.target === this.core.skeleton.bodyViewports.center) return;
+        close();
+      },
+      resize: close
     };
     bindListeners(window, true, events, true);
     this.stopHeaderInteraction = () => {
@@ -126,13 +143,13 @@ export class TooltipService {
     else this.showTimer = window.setTimeout(() => this.showHeader(header), this.core.gridOptions.tooltipShowDelay);
   }
 
-  private leaveHeader(event: MouseEvent): void {
+  private leaveHeader = (event: MouseEvent): void => {
     const header = this.currentHeader;
     if (!header || header.matches(":focus-visible")) return;
     const next = event.relatedTarget;
     if (next instanceof Node && (next === header || header.querySelector(".mach-header-label")?.contains(next) || this.panel?.contains(next))) return;
     this.hide();
-  }
+  };
 
   private showHeader(header: HTMLElement): void {
     if (header !== this.currentHeader) return;
@@ -149,7 +166,7 @@ export class TooltipService {
     panel.id = nextUid("mach-header-tip");
     const description = header.getAttribute("aria-describedby");
     header.setAttribute("aria-describedby", description ? `${description} ${panel.id}` : panel.id);
-    panel.addEventListener("mouseleave", event => this.leaveHeader(event));
+    panel.addEventListener("mouseleave", this.leaveHeader);
     return panel;
   }
 
@@ -161,49 +178,16 @@ export class TooltipService {
     else header.removeAttribute("aria-describedby");
   }
 
-  private clearTimers(): void {
-    if (this.showTimer) {
-      clearTimeout(this.showTimer);
-      this.showTimer = 0;
-    }
-  }
-
-  private removePanel(): void {
-    unmountThemedPortal(this.panel);
-    this.panel = null;
-  }
-
-  private resolveCell(cell: HTMLElement): { node: import("../types/row").RowNode<any>; column: Column; index: number } | null {
-    const colId = cell.dataset.colId ?? "";
+  private cellParams(cell: HTMLElement): TooltipParams<any> | undefined {
     const index = Number(cell.closest<HTMLElement>(".mach-row")?.dataset.index);
-    if (Number.isNaN(index)) return null;
+    if (Number.isNaN(index)) return;
     const node = this.core.rowModel.getDisplayedRow(index);
-    const column = colId ? this.core.columnModel.getColumn(colId) : undefined;
-    if (!column || !isDataRow(node)) return null;
-    return { node, column, index };
-  }
-
-  private createParams(
-    node: import("../types/row").RowNode<any>,
-    column: Column,
-    index: number
-  ): TooltipParams<any> {
-    return {
-      data: node.data, node, api: this.core.api, colId: column.id,
-      value: this.core.readCellValue(node, column),
-      formatted: formatCellValue(this.core, node, column), rowIndex: index
-    };
-  }
-
-  private hasTooltipValue(params: TooltipParams<any>, column: Column): boolean {
-    const getter = column.colDef.tooltipValueGetter;
-    if (!getter) return Boolean(params.formatted);
-    try {
-      getter({ ...params, colDef: column.colDef, column });
-    } catch (error) {
-      this.core.reportError(error, "tooltipValueGetter", { colId: column.id, rowId: params.node.id });
-    }
-    return true;
+    const column = this.core.columnModel.getColumn(cell.dataset.colId ?? "");
+    if (!column || !isDataRow(node)) return;
+    const value = this.core.readCellValue(node, column);
+    const formatted = formatCellValueWith(this.core, node, column, value);
+    if (!formatted && !column.colDef.tooltipValueGetter) return;
+    return { data: node.data, node, api: this.core.api, colId: column.id, value, formatted, rowIndex: index };
   }
 
   private onMouseOver = (e: MouseEvent): void => {
@@ -215,28 +199,14 @@ export class TooltipService {
 
     this.hide();
     this.currentCell = cell;
-    const resolved = this.resolveCell(cell);
-    if (!resolved) return;
-    if (cell.classList.contains("mach-cell--editing")) return;
-    const params = this.createParams(resolved.node, resolved.column, resolved.index);
-    if (!this.hasTooltipValue(params, resolved.column)) return;
-
-    this.showTimer = window.setTimeout(() => {
-      if (this.core.isDisposed() || this.currentCell !== cell) return;
-      this.showPanel(cell, params);
-    }, Math.max(0, this.core.gridOptions.tooltipShowDelay));
+    this.showTimer = window.setTimeout(() => this.showCell(cell), this.core.gridOptions.tooltipShowDelay);
   };
 
-  private onBodyLeave = (): void => {
-    this.hide();
-  };
-
-  private showPanel(cell: HTMLElement, params: TooltipParams<any>): void {
-    this.removePanel();
+  private showCell(cell: HTMLElement): void {
+    if (this.currentCell !== cell || !cell.isConnected || cell.classList.contains("mach-cell--editing")) return;
+    const params = this.cellParams(cell);
     const component = this.core.gridOptions.tooltipComponent;
-    if (!component) return;
-
-    const panel = el("div", "mach-tooltip");
+    if (!params || !component || this.currentCell !== cell) return;
     let content: string | HTMLElement;
     try {
       content = component(params);
@@ -244,12 +214,9 @@ export class TooltipService {
       this.core.reportError(err, "tooltipComponent", { colId: params.colId, rowIndex: params.rowIndex });
       return;
     }
-    if (typeof content === "string") {
-      panel.textContent = content;
-    } else {
-      panel.appendChild(content);
-    }
-
+    if (this.currentCell !== cell || !cell.isConnected) return;
+    const panel = el("div", "mach-tooltip");
+    panel.append(content);
     this.mountPanel(panel, cell, 6);
   }
 

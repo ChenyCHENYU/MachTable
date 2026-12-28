@@ -1,5 +1,49 @@
 # @agile-team/mach-table-vue
 
+## 0.42.19
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.19
+
+## 0.42.18
+
+### Patch Changes
+
+- 修复旧保存回执干扰同 ID 新行、回滚残留撤销记录及编辑器读取失败时部分提交的问题。无效列操作不再中断输入，分组列的拖动和键盘移动共用组内位置。宽表列设置保留控件、焦点和滚动位置。
+
+- 表头取消全选仅作用于当前展示范围。数据刷新后重新核对禁选行，筛选面板完整保留组合条件和当前页缺失的候选值。Vue 和 React 共享远程选择逻辑，修复修改条件后立即查询的竞态及 React 重挂后排序、筛选显示不同步的问题。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.18
+
+## 0.42.17
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.17
+
+## 0.42.16
+
+### Patch Changes
+
+- 外部保存按钮可等待 `api.editing.commit()` 完成当前编辑校验。Vue 和 React 远程列表可用 `submitQuery(criteria)` 从首页提交条件，后续分页和重试沿用同一条件。修复快速查询、同页请求取消、列头拖动失焦和多指操作的状态问题。减少无行键批量回选、固定列表头布局与批量保存检查的重复扫描，保留 React 控制器的业务查询类型，并提前校验 XLSX 写入器和工作表名称。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.16
+
+## 0.42.15
+
+### Patch Changes
+
+- 修正 Vue 表格配置与列 helper 的渲染类型，保留行数据、字段路径和值类型推断；Vue helper 继续复用 Core 实现，不增加运行时包装。
+
+  查询工作流为实际返回的 bindings 保留完整服务端分页类型，兼容已有宽类型 mock。Vue Controller 在明确传入 query 时提供非空查询类型，外部 loading=false 不再掩盖查询加载状态。
+
+  Vue 表格重新绑定时恢复存续查询的筛选与排序条件，避免手动查询和空筛选被替换实例的旧状态覆盖；配置注入沿用上级来源并减少无用默认引用。
+- Updated dependencies
+  - @agile-team/mach-table@0.42.15
+
 ## 0.42.14
 
 ### Patch Changes

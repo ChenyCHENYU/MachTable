@@ -31,7 +31,6 @@ import { optionArray, copyOptions, hasOwnOption, normalizeFinite, normalizePersi
 import { fitColumnWidths } from "../lib/layout";
 import { abortable, createAbortError } from "../lib/abortable";
 import { validateTreeData } from "./rowModel";
-import { createSaveSnapshot, normalizeBatchSaveResult } from "../lib/batchSave";
 import {
   createGridColumnsApi,
   createGridDiagnosticsApi,
@@ -68,6 +67,20 @@ interface AsyncTransactionEntry<TData> {
   signal?: AbortSignal;
   onAbort?: () => void;
   aborted: boolean;
+}
+
+/** Index only requested references; repeated source objects resolve to their first loaded node. */
+function indexRequestedRows<TData>(rows: TData[], nodes: RowNode<TData>[]) {
+  const pending = new Set<TData | null>(rows);
+  const found = new Map<TData | null, RowNode<TData>>();
+  for (const node of nodes) {
+    const data = node.data;
+    if (!pending.delete(data)) continue;
+    // Reference selection uses strict equality, including for primitive rows.
+    if (!Number.isNaN(data)) found.set(data, node);
+    if (!pending.size) break;
+  }
+  return found;
 }
 
 function abortError(signal?: AbortSignal): Error {
@@ -187,7 +200,7 @@ export class GridApiImpl<TData = any> {
       if (entry.signal && entry.onAbort) entry.signal.removeEventListener("abort", entry.onAbort);
       if (entry.aborted) continue;
       if (current && entry.revision === revision) entry.resolve();
-      else entry.reject(createAbortError(undefined, "The table data changed before the transaction could complete"));
+      else entry.reject(createAbortError(undefined, "Data changed during transaction"));
     }
   }
 
@@ -222,15 +235,13 @@ export class GridApiImpl<TData = any> {
   }
 
   setColumnVisibility(colId: string, visible: boolean): void {
-    if (this.core.isDisposed()) return;
-    this.core.columnModel.setColumnVisibility(colId, visible);
+    if (this.core.isDisposed() || !this.core.columnModel.setColumnVisibility(colId, visible)) return;
     this.core.onColumnsStructureChanged();
     this.core.emit("columnVisibilityChanged", { colId, visible });
   }
 
   setColumnPinned(colId: string, pinned: "left" | "right" | null): void {
-    if (this.core.isDisposed()) return;
-    this.core.columnModel.setColumnPinned(colId, pinned);
+    if (this.core.isDisposed() || !this.core.columnModel.setColumnPinned(colId, pinned)) return;
     this.commitColumnState();
   }
 
@@ -332,21 +343,17 @@ export class GridApiImpl<TData = any> {
 
   setSelection(rows: TData[], clearOthers = true): void {
     if (this.core.isDisposed()) return;
+    const model = this.core.rowModel;
     const resolveRowId = this.core.gridOptions.resolveRowId;
-    const changes: { node: any; selected: boolean }[] = [];
+    const byData = !resolveRowId && rows.length > 1 ? indexRequestedRows(rows, model.getAllNodes()) : undefined;
+    const nodes: RowNode<TData>[] = [];
     for (const row of rows) {
       const node = resolveRowId
-        ? this.core.rowModel.getNodeById(
-            this.core.rowModel.resolveRowId(row, -1, `__missing_selection_${this.core.nextId()}`)
-          )
-        : this.core.rowModel.getAllNodes().find((n) => n.data === row);
-      if (node) changes.push({ node, selected: true });
+        ? model.getNodeById(model.resolveRowId(row, -1, `__missing_selection_${this.core.nextId()}`))
+        : byData ? byData.get(row) : model.getAllNodes().find(n => n.data === row);
+      if (node) nodes.push(node);
     }
-    if (changes.length > 0) {
-      this.core.selectionService.applySelection(changes, clearOthers);
-    } else if (clearOthers) {
-      this.core.selectionService.deselectAll();
-    }
+    if (nodes.length || clearOthers) this.core.selectionService.applySelection(nodes, true, clearOthers);
   }
 
   getVisibleSelection(): TData[] {
@@ -356,22 +363,6 @@ export class GridApiImpl<TData = any> {
       if (isDataRow(node) && selection.isSelected(node.id) && node.data) rows.push(node.data);
     }
     return rows;
-  }
-
-  async saveEditingChanges(
-    handler: import("../types/api").SaveChangesHandler<TData>,
-    rowIds?: readonly string[]
-  ): Promise<import("../types/api").GridBatchSaveResult<TData>> {
-    const snapshot = createSaveSnapshot(this.core.changeTracker.getChanges(), rowIds);
-    if (snapshot.length === 0) return { submitted: [], saved: [], failures: [], conflicts: [] };
-    const revision = this.core.rowModel.getDataRevision();
-    const result = normalizeBatchSaveResult(snapshot, await handler(snapshot));
-    // A completed request still belongs to its submitted data scope, even when
-    // the same grid instance now displays replacement rows with the same IDs.
-    if (!this.core.isDisposed() && revision === this.core.rowModel.getDataRevision()) {
-      this.core.changeTracker.acknowledge(result.saved);
-    }
-    return result;
   }
 
   setPinnedRows(position: "top" | "bottom", rows: TData[] | null): void {
@@ -673,7 +664,7 @@ export class GridApiImpl<TData = any> {
     const wait = normalizeFinite(options.asyncTransactionWaitMillis, 0, true);
     if (wait !== undefined) resolved.asyncTransactionWaitMillis = wait;
     this.updateDynamicRowHeight(options, effects);
-    this.updateRangeAndFeedbackOptions(options);
+    this.updateRangeAndFeedbackOptions(options, effects);
   }
 
   private updateDynamicRowHeight(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
@@ -683,13 +674,17 @@ export class GridApiImpl<TData = any> {
     effects.layout = true;
   }
 
-  private updateRangeAndFeedbackOptions(options: Partial<GridOptions<TData>>): void {
+  private updateRangeAndFeedbackOptions(options: Partial<GridOptions<TData>>, effects: OptionUpdateEffects): void {
     const resolved = this.core.gridOptions;
     if (options.enableRangeSelection != null) {
       resolved.enableRangeSelection = options.enableRangeSelection;
       if (!options.enableRangeSelection) this.clearRangeSelection();
     }
-    copyOptions(options, resolved, ["tooltipComponent"], true);
+    if (hasOwnOption(options, "tooltipComponent") && options.tooltipComponent !== resolved.tooltipComponent) {
+      if (!!options.tooltipComponent !== !!resolved.tooltipComponent) effects.cells = true;
+      resolved.tooltipComponent = options.tooltipComponent;
+      this.core.tooltipService.dismissCell();
+    }
     if (hasOwnOption(options, "headerTooltips") && options.headerTooltips !== resolved.headerTooltips) {
       resolved.headerTooltips = options.headerTooltips;
       this.core.tooltipService.refreshHeaders();
@@ -1073,7 +1068,7 @@ export class GridApiImpl<TData = any> {
     if (this.core.isDisposed()) return;
     const state = normalizeGridState(input);
     if (!state) {
-      this.core.reportError(new TypeError("[MachTable] GridState must use the current version 2 schema."), "gridState.apply");
+      this.core.reportError(new TypeError("[MachTable] GridState v2 required"), "gridState.apply");
       return;
     }
     const all: readonly GridStateSection[] = ["columns", "sort", "filter", "pagination", "selection", "expansion"];

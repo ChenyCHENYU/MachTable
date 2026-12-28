@@ -37,7 +37,23 @@ const columns: ColDef<Order>[] = [
 
 默认就是 `list`，无需声明场景、外部分页器、手动 `loading` 或请求序号。`bindings` 连接服务端分页、排序、过滤、加载和错误状态，表格继续使用内置 Overlay；标准页面不需要重复写 `#empty` 插槽。查询失败后可调用 `table.retry()`；内置错误文案不代表自动提供了重试按钮。
 
-需要防抖时添加 `debounceMs`。用 `initialPage` 指定首次请求页，用 `pageSize` 和 `pageSizeOptions` 配置每页条数。`showTotal`、`showPageSizeSelector`、`showPageJump` 控制分页条显示。品牌化空态或就地重试按钮按需配置。
+需要防抖时添加 `debounceMs`。用 `initialPage` 指定首次请求页，用 `pageSize` 和 `pageSizeOptions` 配置每页条数。`showTotal`、`showPageSizeSelector`、`showPageJump` 控制分页条显示。
+
+同页的窄明细可以只覆盖分页样式。查询绑定始终包含服务端分页对象，页码、每页条数和总数由工作流提供。Vue 可以这样绑定，React 直接读取 `table.bindings.pagination`。
+
+```ts
+import { computed } from "vue";
+
+const detailBindings = computed(() => {
+  const options = table.bindings.value;
+  return {
+    ...options,
+    pagination: { ...options.pagination, variant: "classic" as const }
+  };
+});
+```
+
+品牌化空态或就地重试按钮可通过查询选项配置。
 
 ```ts
 useMachTableQuery({
@@ -69,6 +85,20 @@ await table.reload({ resetPage: true });
 改变手动查询的条件或页码会取消正在进行的旧请求，但不自动发起新请求，避免旧条件的响应覆盖待提交状态。
 
 `retry()` 重放失败状态，`reset()` 清空表格排序、普通/高级/快速过滤后执行且只执行一次请求，`reload()` 始终显式请求。React 版本 API 等价；对象 query 应通过 `useMemo` 或 `queryKey` 声明变更依赖。
+
+需要等待查询结果的表单可以直接绑定 `table.submitQuery`。`query` 提供初始查询条件，输入中的表单草稿可以独立维护。
+
+```ts
+const table = useMachTableQuery({
+  query: { keyword: "" },
+  rowKey: "id",
+  request: orderApi.page
+});
+
+const searchConfig = { onSearch: table.submitQuery };
+```
+
+`submitQuery(criteria)` 将新条件应用到第一页并立即请求一次，沿用 `clearSelectionOnQueryChange`。只有该次查询的最终结果通过校验并生效才返回 `true`，空结果也算成功。查询失败、取消或被后续请求取代时返回 `false`。之后翻页、筛选和重试继续使用提交的条件，直到再次提交或外部 `query` 变化。自动和手动模式的分页及筛选行为沿用原有约定。
 
 ## 请求协议
 
@@ -124,6 +154,8 @@ export async function getOrderPageApi(params: MachTablePageRequest<OrderFilters>
 
 ## 查询与刷新
 
+同一个操作里修改查询源并调用 `reload({ resetPage: true })`，控制器只发一次查询。保留控制器并重新挂载表格时，Vue 和 React 会恢复排序、列筛选和可见勾选，无需页面另存一份状态。
+
 - `query` 支持普通对象、ref 或 getter，深层字段变化自动回到第一页。
 - `reload()` 刷新当前页。
 - `reload({ resetPage: true })` 从第一页刷新。
@@ -138,6 +170,8 @@ export async function getOrderPageApi(params: MachTablePageRequest<OrderFilters>
 补查失败或总数再次缩小导致补查仍越界时，沿用错误与 `retry()`，保留上一份有效结果，不无限循环。补查和原请求共用取消边界；新查询、主动取消及卸载都能让旧结果失效。这依赖接口返回当前查询的准确总数，不代替服务端事务与权限校验。
 
 ## 跨页选择
+
+切换页面时，显式勾选按行键保留。当前页刷新后变为禁选的行会从 `selectedKeys` 和 `selectedRows` 移除。使用 `allMatching` 时，临时禁选不会成为永久排除项。批量提交时，服务端仍需按最新业务状态检查可操作范围。
 
 `selectionScope: "preserve"` 按稳定 `rowKey` 保存已访问页面的选择：
 

@@ -24,6 +24,24 @@ function mount(extra: Partial<GridOptions<Row>> = {}) {
 afterEach(() => { grids.splice(0).forEach(grid => grid.destroy()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 describe("large logical viewport integration", () => {
+  it("shift-selects loaded rows across distant blocks without visiting the unloaded gap", async () => {
+    const { api, grid } = mount({ rowSelection: "multiple", maxBlocksInCache: 4 });
+    await tick();
+    const click = (index: number, shiftKey = false) =>
+      grid.skeleton.rowContainers.center.querySelector<HTMLElement>(`.mach-row[data-index="${index}"] [data-col-id="name"]`)!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey }));
+
+    click(5);
+    api.view.scrollToRow(30_005, "top");
+    await tick();
+    const reads = vi.spyOn(grid.rowModel, "getDisplayedRow");
+    click(30_005, true);
+
+    const expected = [...Array.from({ length: 15 }, (_, i) => String(i + 5)), ...Array.from({ length: 6 }, (_, i) => String(i + 30_000))];
+    expect(api.selection.getIds()).toEqual(expected);
+    expect(reads.mock.calls.some(([index]) => index > 19 && index < 30_000)).toBe(false);
+  });
+
   it("bounds physical height and reaches the ten-millionth remote row with sparse storage", async () => {
     const { api, grid, viewport, host } = mount();
     await tick();
