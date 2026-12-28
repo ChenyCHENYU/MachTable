@@ -1,5 +1,11 @@
 # @agile-team/mach-table
 
+## 0.42.19
+
+### Patch Changes
+
+- 修复键盘移至可视区域外的表头后，自动横向滚动导致说明立即消失的问题。手动滚动仍会收起提示。
+
 ## 0.42.18
 
 ### Patch Changes

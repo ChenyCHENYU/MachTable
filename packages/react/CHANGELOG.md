@@ -1,5 +1,12 @@
 # @agile-team/mach-table-react
 
+## 0.42.19
+
+### Patch Changes
+
+- Updated dependencies
+  - @agile-team/mach-table@0.42.19
+
 ## 0.42.18
 
 ### Patch Changes

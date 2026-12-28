@@ -9,6 +9,7 @@ import { PANES } from "./skeleton";
 
 type HeaderContext = Pick<
   GridCore<any>,
+  | "bodyRenderer"
   | "columnDragService"
   | "columnMenu"
   | "columnModel"
@@ -491,6 +492,8 @@ export class HeaderRenderer {
 
   private focusHeaderCell(column: Column): void {
     this.core.columnModel.scrollColumnIntoView(column);
+    // Align the header before focus opens a tooltip at the new column position.
+    this.core.bodyRenderer.syncScroll();
     let target = this.leafCells.find((cell) => cell.column.id === column.id);
     if (!target && !column.pinned) {
       this.updateColumnWindow();

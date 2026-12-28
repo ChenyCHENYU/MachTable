@@ -126,7 +126,13 @@ export class TooltipService {
         }
         close();
       },
-      scroll: close, resize: close
+      scroll: (event: Event) => {
+        // BodyRenderer dismisses on actual movement. A queued scroll from
+        // keyboard navigation has already been applied before focusin.
+        if (focused && event.target === this.core.skeleton.bodyViewports.center) return;
+        close();
+      },
+      resize: close
     };
     bindListeners(window, true, events, true);
     this.stopHeaderInteraction = () => {
